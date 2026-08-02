@@ -20,6 +20,7 @@ const APP = {
   navegar(url, mensajeMIT) {
     if (this.isMIT()) {
       if (mensajeMIT) this.enviarMIT(mensajeMIT);
+      this.mostrarVista(this._urlToView(url));
     } else {
       this.mostrarVista(this._urlToView(url));
     }
@@ -194,6 +195,11 @@ const APP = {
     if (view === 'driver') {
       const d = APP._drv;
       if (d && !d.activeRideId && d.available) this._driverLoadRequests();
+      if (d && !d.map) this._driverInitMap();
+    }
+    if (view === 'passenger') {
+      const p = APP._pass;
+      if (p && !p.map) this._passengerGetLocation();
     }
   },
 
@@ -205,24 +211,25 @@ const APP = {
     this._set(this.SESSION_KEY, {
       email, role, uid: uid || null, timestamp: Date.now()
     });
+    this.enviarMIT('SESSION|' + email + '|' + role + '|' + (uid || ''));
   },
 
   clearSession() {
     this._remove(this.SESSION_KEY);
+    this.enviarMIT('SESSION_CLEARED');
   },
 
   restoreSessionFromUrl() {
     const email = this.getUrlParam('session');
     const role = this.getUrlParam('role');
+    const uid = this.getUrlParam('uid') || '';
     if (email && role && !this.getSession()) {
-      const users = this.getUsers();
-      if (users.find(u => u.email === email)) {
-        this.saveSession(email, role);
-      }
+      this.saveSession(email, role, uid);
       try {
         const url = new URL(window.location);
         url.searchParams.delete('session');
         url.searchParams.delete('role');
+        url.searchParams.delete('uid');
         window.history.replaceState({}, '', url);
       } catch (e) { /* URL cleanup not critical */ }
     }
@@ -328,7 +335,18 @@ const APP = {
     const session = this.getSession();
     if (!session) return null;
     const users = this.getUsers();
-    return users.find(u => u.email === session.email) || null;
+    let user = users.find(u => u.email === session.email);
+    if (!user && typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) {
+      const cu = firebase.auth().currentUser;
+      if (cu.email === session.email) {
+        user = {
+          uid: cu.uid, name: cu.displayName || session.email.split('@')[0],
+          email: cu.email, phone: '', role: session.role || 'user', created: Date.now()
+        };
+        this._upsertUser(user);
+      }
+    }
+    return user || null;
   },
 
   requireAuth() {
@@ -1513,7 +1531,11 @@ const APP = {
   init() {
     this._listenRides();
     this._listenUsers();
-    const hash = window.location.hash.replace('#', '') || 'landing';
+    let hash = window.location.hash.replace('#', '') || 'landing';
+    const session = this.getSession();
+    if (session && hash === 'landing') {
+      hash = session.role === 'driver' ? 'driver' : 'passenger';
+    }
     this.mostrarVista(hash);
   }
 };
