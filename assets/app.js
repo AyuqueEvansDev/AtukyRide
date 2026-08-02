@@ -874,18 +874,113 @@ const APP = {
     setTimeout(() => p.map.invalidateSize(), 100);
   },
 
+  _gpsRetryAttached: false,
+
+  _getLocation(onSuccess) {
+    if (!navigator.geolocation) {
+      this._showGpsOverlay('Tu dispositivo o navegador no soporta geolocalización. Usa un dispositivo con GPS activado.');
+      return;
+    }
+
+    const ACCEPT = 40;
+    let best = null;
+    let watchId = null;
+    let settled = false;
+
+    const finish = (lat, lng, accuracy) => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      this._hideGpsOverlay();
+      if (onSuccess) onSuccess(lat, lng, accuracy);
+    };
+
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      this._showGpsOverlay('No pudimos obtener tu ubicación. Activa el GPS y los permisos de ubicación, luego presiona Reintentar.');
+    };
+
+    const onRead = pos => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = pos.coords.accuracy || 0;
+      if (best === null || acc < best.accuracy) best = { lat, lng, accuracy: acc };
+      if (acc <= ACCEPT) {
+        finish(best.lat, best.lng, best.accuracy);
+      }
+    };
+
+    const onErr = err => {
+      let msg = 'No pudimos obtener tu ubicación. Activa el GPS y los permisos de ubicación, luego presiona Reintentar.';
+      if (err && err.code === err.PERMISSION_DENIED) {
+        msg = 'Permiso de ubicación denegado. Habilita el permiso de ubicación para este sitio y presiona Reintentar.';
+      } else if (err && err.code === err.POSITION_UNAVAILABLE) {
+        msg = 'No hay señal de GPS disponible. Activa el GPS y presiona Reintentar.';
+      } else if (err && err.code === err.TIMEOUT) {
+        msg = 'Se agotó el tiempo esperando la señal GPS. Activa el GPS y presiona Reintentar.';
+      }
+      if (best) {
+        finish(best.lat, best.lng, best.accuracy);
+      } else {
+        this._showGpsOverlay(msg);
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(onRead, onErr,
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+
+    if (typeof navigator.geolocation.watchPosition === 'function') {
+      watchId = navigator.geolocation.watchPosition(onRead, () => {},
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    }
+
+    setTimeout(() => {
+      if (settled) return;
+      if (best) {
+        finish(best.lat, best.lng, best.accuracy);
+      } else {
+        fail();
+      }
+    }, 20000);
+  },
+
+  _showGpsOverlay(msg) {
+    const overlay = document.getElementById('gps-overlay');
+    if (!overlay) return;
+    const msgEl = document.getElementById('gps-overlay-msg');
+    if (msgEl && msg) msgEl.textContent = msg;
+    overlay.classList.remove('hidden');
+
+    if (!this._gpsRetryAttached) {
+      this._gpsRetryAttached = true;
+      document.getElementById('gps-retry-btn').addEventListener('click', () => {
+        this._hideGpsOverlay();
+        const view = this._currentView;
+        if (view === 'driver') {
+          this._driverInitMap();
+        } else if (view === 'passenger') {
+          this._passengerGetLocation();
+        } else {
+          this._hideGpsOverlay();
+        }
+      });
+    }
+  },
+
+  _hideGpsOverlay() {
+    const overlay = document.getElementById('gps-overlay');
+    if (overlay) overlay.classList.add('hidden');
+  },
+
   _passengerGetLocation() {
     const p = APP._pass;
     if (p.map) { setTimeout(() => p.map.invalidateSize(), 50); return; }
 
-    if (!navigator.geolocation) { this._passengerInitMap(-12.0464, -77.0428); return; }
-    let geoDone = false;
-    setTimeout(() => { if (!geoDone) { geoDone = true; this._passengerInitMap(-12.0464, -77.0428); } }, 5000);
-    navigator.geolocation.getCurrentPosition(
-      pos => { if (!geoDone) { geoDone = true; this._passengerInitMap(pos.coords.latitude, pos.coords.longitude); } },
-      () => { if (!geoDone) { geoDone = true; this._passengerInitMap(-12.0464, -77.0428); } },
-      { enableHighAccuracy: false, timeout: 4000, maximumAge: 120000 }
-    );
+    this._getLocation((lat, lng, accuracy) => {
+      this._passengerInitMap(lat, lng);
+    });
   },
 
   _passengerSearchPlace(q) {
@@ -1362,17 +1457,9 @@ const APP = {
     const driver = this.getCurrentUser();
     if (!driver) return;
 
-    if (!navigator.geolocation) {
-      this._driverInitMapWithCoords(-12.0464, -77.0428);
-      return;
-    }
-    let geoDone = false;
-    setTimeout(() => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(-12.0464, -77.0428); } }, 5000);
-    navigator.geolocation.getCurrentPosition(
-      pos => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(pos.coords.latitude, pos.coords.longitude); } },
-      () => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(-12.0464, -77.0428); } },
-      { enableHighAccuracy: false, timeout: 4000, maximumAge: 120000 }
-    );
+    this._getLocation((lat, lng, accuracy) => {
+      this._driverInitMapWithCoords(lat, lng);
+    });
   },
 
   _driverInitMapWithCoords(lat, lng) {
