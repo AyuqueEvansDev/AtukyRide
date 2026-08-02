@@ -470,6 +470,10 @@ const APP = {
     } else if (ride.status === 'completed' && d.activeRideId) {
       d.activeRideId = null;
       this._driverShowCompletedView();
+    } else if (ride.status === 'cancelled' && d.activeRideId) {
+      const wasDriver = ride.cancelledBy === 'driver';
+      d.activeRideId = null;
+      this._driverShowCancelledView(ride, wasDriver);
     }
   },
 
@@ -534,6 +538,30 @@ const APP = {
       }
     }
 
+    return ride;
+  },
+
+  cancelRide(rideId, byRole) {
+    const rides = this.getRides();
+    const ride = rides.find(r => r.id === rideId);
+    if (!ride) return null;
+    if (ride.status === 'completed' || ride.status === 'cancelled') return ride;
+
+    ride.status = 'cancelled';
+    ride.cancelledBy = byRole;
+    ride.cancelledAt = Date.now();
+    this.saveRides(rides);
+
+    if (ride.driverEmail) {
+      const users = this.getUsers();
+      const driver = users.find(u => u.email === ride.driverEmail);
+      if (driver) {
+        driver.available = true;
+        this.saveUsers(users);
+      }
+    }
+
+    this.enviarMIT('RIDE_CANCELLED|' + byRole);
     return ride;
   },
 
@@ -949,6 +977,12 @@ const APP = {
       p.notifiedStatus = 'completed';
       this._passengerCompletedTrip();
     }
+
+    if (ride.status === 'cancelled' && p.notifiedStatus !== 'cancelled') {
+      p.notifiedStatus = 'cancelled';
+      const byDriver = ride.cancelledBy === 'driver';
+      this._passengerShowCancelled(byDriver);
+    }
   },
 
   _passengerRequestRide() {
@@ -973,9 +1007,26 @@ const APP = {
         </div>
         <p class="text-base font-semibold text-[#191b23]">Buscando conductor</p>
         <p class="text-sm text-[#434655] mt-1">Esperando a que un conductor acepte tu solicitud...</p>
+        <button id="pass-cancel-ride-btn" class="mt-5 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = 'Buscando conductor...';
+    this._attachPassengerCancelBtn();
+  },
+
+  _attachPassengerCancelBtn() {
+    const btn = document.getElementById('pass-cancel-ride-btn');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const p = APP._pass;
+      if (!p.rideId) return;
+      APP.cancelRide(p.rideId, 'passenger');
+      p.rideId = null;
+      p.notifiedStatus = 'cancelled';
+      APP._passengerShowCancelled(false);
+    });
   },
 
   _passengerShowDriverFound(driver) {
@@ -1003,10 +1054,14 @@ const APP = {
             <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">motorcycle</span> 2 min</span>
             <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">location_on</span> 0.5 km</span>
           </div>
+          <button id="pass-cancel-ride-btn" class="mt-4 h-10 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+            Cancelar Viaje
+          </button>
         </div>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = 'Conductor en camino';
+    this._attachPassengerCancelBtn();
   },
 
   _passengerShowDriverArrived() {
@@ -1024,9 +1079,13 @@ const APP = {
           <span class="material-symbols-outlined">play_arrow</span>
           Iniciar Viaje
         </button>
+        <button id="pass-cancel-ride-btn" class="mt-3 w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = 'Conductor llegó';
+    this._attachPassengerCancelBtn();
 
     document.getElementById('pass-start-trip-btn').addEventListener('click', () => {
       APP.startTrip(APP._pass.rideId);
@@ -1050,9 +1109,13 @@ const APP = {
           <p class="text-xs text-[#434655]">Tiempo estimado de llegada</p>
           <p class="text-2xl font-bold text-[#004ac6] mt-1">5 min</p>
         </div>
+        <button id="pass-cancel-ride-btn" class="mt-4 w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = 'En viaje';
+    this._attachPassengerCancelBtn();
   },
 
   _passengerCompletedTrip() {
@@ -1072,6 +1135,31 @@ const APP = {
     `;
     document.getElementById('pass-status-bar').classList.add('hidden');
     document.getElementById('pass-status-text').textContent = 'Viaje completado';
+
+    document.getElementById('pass-new-ride-btn').addEventListener('click', () => {
+      this._passengerResetUI();
+      document.getElementById('pass-status-bar').classList.remove('hidden');
+      document.getElementById('pass-status-text').textContent = 'Conductores disponibles cerca';
+    }, { once: true });
+  },
+
+  _passengerShowCancelled(byDriver) {
+    this.enviarMIT('RIDE_CANCELLED');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#ffdad6] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#ba1a1a] text-[36px]" style="font-variation-settings:'FILL' 1;">cancel</span>
+        </div>
+        <p class="text-lg font-bold text-[#191b23]">Viaje cancelado</p>
+        <p class="text-sm text-[#434655] mt-1">${byDriver ? 'El conductor canceló el viaje.' : 'Has cancelado el viaje.'}</p>
+        <button id="pass-new-ride-btn" class="mt-4 w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
+          Nuevo Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-bar').classList.add('hidden');
+    document.getElementById('pass-status-text').textContent = 'Viaje cancelado';
 
     document.getElementById('pass-new-ride-btn').addEventListener('click', () => {
       this._passengerResetUI();
@@ -1426,6 +1514,9 @@ const APP = {
           <button id="drv-arrived-btn" class="flex-1 h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] transition-all cursor-pointer">
             Llegué al usuario
           </button>
+          <button id="drv-cancel-ride-btn" class="flex-1 h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+            Cancelar Viaje
+          </button>
         </div>
       </div>
     `;
@@ -1434,6 +1525,8 @@ const APP = {
       this.driverArrived(ride.id);
       this._driverShowArrivedView(ride, userName, initials);
     }, { once: true });
+
+    this._attachDriverCancelBtn(ride.id);
   },
 
   _driverShowArrivedView(ride, userName, initials) {
@@ -1456,8 +1549,12 @@ const APP = {
           <span class="material-symbols-outlined text-[#2e7d32]">hourglass_top</span>
           <p class="text-xs text-[#1b5e20]">Esperando que el usuario inicie el viaje...</p>
         </div>
+        <button id="drv-cancel-ride-btn" class="w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
       </div>
     `;
+    this._attachDriverCancelBtn(ride.id);
   },
 
   _driverShowTripInProgress(ride, userName, initials) {
@@ -1481,12 +1578,61 @@ const APP = {
         <button id="drv-complete-btn" class="w-full h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] transition-all cursor-pointer">
           Completar Viaje
         </button>
+        <button id="drv-cancel-ride-btn" class="mt-3 w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
       </div>
     `;
 
     document.getElementById('drv-complete-btn').addEventListener('click', () => {
       this.completeTrip(ride.id);
       this._driverShowCompletedView();
+    }, { once: true });
+
+    this._attachDriverCancelBtn(ride.id);
+  },
+
+  _attachDriverCancelBtn(rideId) {
+    const btn = document.getElementById('drv-cancel-ride-btn');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const d = APP._drv;
+      APP.cancelRide(rideId, 'driver');
+      d.activeRideId = null;
+      APP._driverUpdateAvailUI();
+      APP._driverShowCancelledView(null, true);
+    });
+  },
+
+  _driverShowCancelledView(ride, wasDriver) {
+    const activeView = document.getElementById('drv-active-ride');
+    document.getElementById('drv-status-text').textContent = 'Viaje cancelado';
+
+    activeView.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 md:p-5 shadow-[0_10px_30px_rgba(30,41,59,0.15)] animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-14 h-14 bg-[#ffdad6] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#ba1a1a] text-[32px]" style="font-variation-settings:'FILL' 1;">cancel</span>
+        </div>
+        <p class="text-base font-bold text-[#191b23]">Viaje cancelado</p>
+        <p class="text-sm text-[#434655] mt-1">${wasDriver ? 'Has cancelado el viaje.' : 'El usuario canceló el viaje.'}</p>
+        <button id="drv-cancel-back-btn" class="mt-4 w-full h-11 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] transition-all cursor-pointer">
+          Buscar más viajes
+        </button>
+      </div>
+    `;
+
+    document.getElementById('drv-cancel-back-btn').addEventListener('click', () => {
+      const d = APP._drv;
+      d.activeRideId = null;
+      document.getElementById('drv-active-ride').classList.add('hidden');
+      document.getElementById('drv-requests-view').classList.remove('hidden');
+      document.getElementById('drv-status-text').textContent = 'Esperando solicitudes...';
+      if (d.pickupMarker) { d.map.removeLayer(d.pickupMarker); d.pickupMarker = null; }
+      if (d.routeLine) { d.map.removeLayer(d.routeLine); d.routeLine = null; }
+      const c = d.marker.getLatLng();
+      d.map.setView([c.lat, c.lng], 13);
+      this._driverUpdateAvailUI();
+      this._driverLoadRequests();
     }, { once: true });
   },
 
