@@ -60,31 +60,70 @@ const APP = {
 
   /* ─── Cross-navigation storage (localStorage + window.name fallback) ─── */
 
-  _get(key, defaultVal) {
-    const val = localStorage.getItem(key);
-    if (val !== null) return JSON.parse(val);
+  _localStorage() {
     try {
-      const all = JSON.parse(window.name || '{}');
-      if (all && key in all) return all[key];
-    } catch (e) { /* window.name not available */ }
+      if (typeof localStorage === 'object' && localStorage !== null) return localStorage;
+    } catch (e) { /* localStorage blocked (MIT WebViewer) */ }
+    return null;
+  },
+
+  _memStore: {},
+
+  _get(key, defaultVal) {
+    const store = this._localStorage();
+    if (store) {
+      try {
+        const val = store.getItem(key);
+        if (val !== null) return JSON.parse(val);
+      } catch (e) { /* malformed JSON */ }
+    }
+    const name = this._readName();
+    if (name && key in name) return name[key];
+    if (key in this._memStore) return this._memStore[key];
     return defaultVal;
   },
 
   _set(key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
+    const store = this._localStorage();
+    if (store) {
+      try { store.setItem(key, JSON.stringify(value)); } catch (e) { /* quota/blocked */ }
+    }
+    this._memStore[key] = value;
+    this._writeName(key, value);
+  },
+
+  _remove(key) {
+    const store = this._localStorage();
+    if (store) {
+      try { store.removeItem(key); } catch (e) { /* blocked */ }
+    }
+    delete this._memStore[key];
+    this._deleteName(key);
+  },
+
+  _readName() {
     try {
       const all = JSON.parse(window.name || '{}');
+      return (all && typeof all === 'object') ? all : null;
+    } catch (e) { return null; }
+  },
+
+  _writeName(key, value) {
+    try {
+      let all = JSON.parse(window.name || '{}');
+      if (!all || typeof all !== 'object') all = {};
       all[key] = value;
       window.name = JSON.stringify(all);
     } catch (e) { /* window.name not available */ }
   },
 
-  _remove(key) {
-    localStorage.removeItem(key);
+  _deleteName(key) {
     try {
       const all = JSON.parse(window.name || '{}');
-      delete all[key];
-      window.name = JSON.stringify(all);
+      if (all && typeof all === 'object') {
+        delete all[key];
+        window.name = JSON.stringify(all);
+      }
     } catch (e) { /* window.name not available */ }
   },
 
