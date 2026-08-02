@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html class="light" lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"/>
+<title>ChasquiMoto</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL@20..48,100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link href="assets/styles.css" rel="stylesheet"/>
+<script>
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        "primary": "#004ac6","on-primary": "#ffffff","primary-container": "#2563eb","on-primary-container": "#eeefff",
+        "secondary": "#545f73","on-secondary": "#ffffff","secondary-container": "#d5e0f8","on-secondary-container": "#586377",
+        "tertiary": "#943700","on-tertiary": "#ffffff","tertiary-container": "#bc4800","on-tertiary-container": "#ffede6",
+        "error": "#ba1a1a","on-error": "#ffffff","error-container": "#ffdad6","on-error-container": "#93000a",
+        "background": "#faf8ff","on-background": "#191b23","surface": "#faf8ff","on-surface": "#191b23",
+        "surface-dim": "#d9d9e5","surface-bright": "#faf8ff","surface-container-lowest": "#ffffff",
+        "surface-container-low": "#f3f3fe","surface-container": "#ededf9","surface-container-high": "#e7e7f3",
+        "surface-container-highest": "#e1e2ed","on-surface-variant": "#434655","inverse-surface": "#2e3039",
+        "inverse-on-surface": "#f0f0fb","inverse-primary": "#b4c5ff","outline": "#737686","outline-variant": "#c3c6d7",
+        "surface-tint": "#0053db","surface-variant": "#e1e2ed","primary-fixed": "#dbe1ff","primary-fixed-dim": "#b4c5ff",
+        "on-primary-fixed": "#00174b","on-primary-fixed-variant": "#003ea8","secondary-fixed": "#d8e3fb",
+        "secondary-fixed-dim": "#bcc7de","on-secondary-fixed": "#111c2d","on-secondary-fixed-variant": "#3c475a",
+        "tertiary-fixed": "#ffdbcd","tertiary-fixed-dim": "#ffb596","on-tertiary-fixed": "#360f00","on-tertiary-fixed-variant": "#7d2d00"
+      },
+      fontFamily: { "Inter": ["Inter"] },
+    }
+  }
+}
+</script>
+<style>
+.landing-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: #faf8ff;
+  color: #191b23;
+  overflow-x: hidden;
+}
+.role-btn .role-label { font-size: 14px; font-weight: 600; color: #434655; }
+.role-btn.active .role-label { color: #004ac6; }
+.role-btn .role-desc { font-size: 11px; color: #737686; text-align: center; line-height: 1.3; }
+.role-btn.active .role-desc { color: #434655; }
+html, body { margin: 0; padding: 0; }
+.view { display: block; }
+.view.hidden { display: none; }
+.map-full { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 0; }
+.leaflet-control-zoom a { background: white !important; color: #191b23 !important; }
+.leaflet-popup-content-wrapper { border-radius: 12px !important; font-family: 'Inter', sans-serif !important; }
+.leaflet-popup-content { margin: 12px 16px !important; font-size: 14px !important; }
+.map-ui { position: absolute; left: 0; right: 0; bottom: 0; z-index: 10; padding: 0 12px calc(72px + env(safe-area-inset-bottom, 0px)); pointer-events: none; }
+.map-ui > * { pointer-events: auto; }
+@media (min-width: 640px) { .map-ui { padding: 0 16px calc(80px + env(safe-area-inset-bottom, 0px)); } }
+@media (min-width: 768px) { .map-ui { max-width: 400px; left: 24px; right: auto; bottom: 100px; padding: 0; } }
+@media (min-width: 1024px) { .map-ui { max-width: 420px; left: 40px; bottom: 120px; } }
+.status-badge { background: white; border-radius: 100px; padding: 6px 16px; box-shadow: 0 2px 12px rgba(0,0,0,0.1); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+.driver-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 10; padding: 0 12px calc(72px + env(safe-area-inset-bottom, 0px)); pointer-events: none; }
+.driver-panel > * { pointer-events: auto; }
+@media (min-width: 640px) { .driver-panel { padding: 0 16px calc(80px + env(safe-area-inset-bottom, 0px)); } }
+@media (min-width: 768px) { .driver-panel { max-width: 400px; left: 24px; right: auto; bottom: 100px; padding: 0; } }
+@media (min-width: 1024px) { .driver-panel { max-width: 420px; left: 40px; bottom: 120px; } }
+.request-card { background: white; border-radius: 16px; padding: 16px; box-shadow: 0 10px 30px rgba(30,41,59,0.15); margin-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW: LANDING
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="view-landing" class="view landing-page kinetic-bg">
+<header class="fixed top-0 left-0 right-0 z-50 flex items-center justify-center h-16 md:h-20 bg-transparent">
+  <h1 class="text-[24px] md:text-[40px] md:leading-[48px] font-bold text-[#004ac6] tracking-tight">ChasquiMoto</h1>
+</header>
+<main class="flex-1 flex flex-col items-center justify-center px-5 pt-20 md:pt-24 pb-12">
+  <div class="w-full max-w-sm sm:max-w-md text-center">
+    <div class="animate-float">
+      <span class="material-symbols-outlined text-[#004ac6] text-[64px] md:text-[80px]" style="font-variation-settings:'FILL' 1;">motorcycle</span>
+    </div>
+    <h2 class="text-[24px] md:text-[32px] md:leading-[40px] font-bold text-[#191b23] mt-6 md:mt-8">Movilidad Sostenible</h2>
+    <p class="text-base md:text-lg leading-6 md:leading-7 text-[#434655] mt-2 md:mt-3">La forma más inteligente de moverte en la ciudad.</p>
+    <div class="flex flex-col gap-3 md:gap-4 mt-8 md:mt-10">
+      <button onclick="APP.mostrarVista('login')" class="w-full h-14 bg-[#004ac6] text-white text-lg font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+        <span>Iniciar Sesión</span>
+        <span class="material-symbols-outlined">arrow_forward</span>
+      </button>
+      <button onclick="APP.mostrarVista('register')" class="w-full h-14 bg-[#ededf9] text-[#191b23] text-lg font-semibold rounded-xl border border-[#c3c6d7] hover:bg-[#e7e7f3] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+        <span>Crear Cuenta</span>
+      </button>
+    </div>
+  </div>
+</main>
+<div class="fixed top-[15%] -left-16 md:-left-24 w-48 h-48 md:w-64 md:h-64 bg-[#004ac6]/5 rounded-full blur-[60px] md:blur-[80px] pointer-events-none"></div>
+<div class="fixed bottom-[10%] -right-16 md:-right-24 w-64 h-64 md:w-96 md:h-96 bg-[#545f73]/5 rounded-full blur-[80px] md:blur-[100px] pointer-events-none"></div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW: LOGIN
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="view-login" class="view hidden auth-page bg-surface kinetic-bg overflow-x-hidden">
+<header class="fixed top-0 left-0 right-0 z-50 flex items-center justify-center h-16 bg-surface/0 auth-header-bg">
+  <h1 class="text-[24px] md:text-[32px] leading-[32px] md:leading-[40px] font-bold text-[#004ac6] tracking-tight">ChasquiMoto</h1>
+</header>
+<main class="flex-1 flex flex-col items-center justify-center w-full px-5 pt-20 pb-10">
+  <div class="auth-card">
+    <div class="flex justify-center mb-6 md:hidden">
+      <div class="animate-float">
+        <span class="material-symbols-outlined text-[#004ac6] text-[64px]" style="font-variation-settings:'FILL' 1;">motorcycle</span>
+      </div>
+    </div>
+    <div class="text-center space-y-1">
+      <h2 class="text-[24px] md:text-[32px] leading-[32px] md:leading-[40px] font-bold text-[#191b23]">Bienvenido de nuevo</h2>
+      <p class="text-base leading-6 text-[#434655]">Tu viaje sostenible comienza aquí.</p>
+    </div>
+    <div id="login-error" class="hidden bg-[#ffdad6] text-[#93000a] text-sm font-medium rounded-xl p-3 text-center mt-6"></div>
+    <form id="login-form" class="mt-6 space-y-5">
+      <div class="space-y-3">
+        <div>
+          <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="email">Correo Electrónico</label>
+          <div class="relative">
+            <input class="w-full h-14 bg-[#ededf9] md:bg-[#f3f3fe] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="login-email" name="email" placeholder="nombre@ejemplo.com" required type="email"/>
+            <span class="material-symbols-outlined absolute right-4 top-1/2 -translate-y-1/2 text-[#434655] opacity-50">mail</span>
+          </div>
+        </div>
+        <div>
+          <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="password">Contraseña</label>
+          <div class="relative">
+            <input class="w-full h-14 bg-[#ededf9] md:bg-[#f3f3fe] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="login-password" name="password" placeholder="••••••••" required type="password"/>
+            <span class="material-symbols-outlined absolute right-4 top-1/2 -translate-y-1/2 text-[#434655] opacity-50">lock</span>
+          </div>
+        </div>
+      </div>
+      <div class="flex justify-end">
+        <a class="text-sm font-medium text-[#004ac6] hover:underline" href="#">¿Olvidaste tu contraseña?</a>
+      </div>
+      <button class="w-full h-14 bg-[#004ac6] text-white text-lg font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-[0.98] transition-all flex items-center justify-center gap-2" type="submit">
+        <span>Iniciar Sesión</span>
+        <span class="material-symbols-outlined">arrow_forward</span>
+      </button>
+    </form>
+    <div class="mt-8 space-y-4">
+      <div class="flex items-center">
+        <div class="flex-1 border-t border-[#c3c6d7]"></div>
+        <span class="mx-4 text-xs font-semibold uppercase tracking-widest text-[#737686]">O continúa con</span>
+        <div class="flex-1 border-t border-[#c3c6d7]"></div>
+      </div>
+      <p class="text-center text-base text-[#434655]">
+        ¿No tienes una cuenta?
+        <a href="#" onclick="APP.mostrarVista('register'); return false;" class="text-[#004ac6] font-bold hover:text-[#2563eb]">Crea una cuenta</a>
+      </p>
+      <p class="text-center">
+        <a href="#" onclick="APP.mostrarVista('landing'); return false;" class="text-sm text-[#737686] hover:text-[#004ac6]">Volver al inicio</a>
+      </p>
+    </div>
+  </div>
+</main>
+<div class="fixed top-[15%] -left-16 md:-left-24 w-48 h-48 md:w-64 md:h-64 bg-[#004ac6]/5 rounded-full blur-[60px] md:blur-[80px] pointer-events-none md:hidden"></div>
+<div class="fixed bottom-[10%] -right-16 md:-right-24 w-64 h-64 md:w-96 md:h-96 bg-[#545f73]/5 rounded-full blur-[80px] md:blur-[100px] pointer-events-none md:hidden"></div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW: REGISTER
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="view-register" class="view hidden auth-page bg-surface overflow-x-hidden">
+<header class="fixed top-0 left-0 right-0 z-50 flex items-center px-4 h-14 bg-surface/80 backdrop-blur-md auth-header-bg">
+  <button onclick="APP.mostrarVista('login')" class="flex items-center justify-center w-10 h-10 -ml-2 text-[#191b23] hover:bg-[#f3f3fe] rounded-full transition-colors active:scale-95 cursor-pointer">
+    <span class="material-symbols-outlined">arrow_back</span>
+  </button>
+  <span class="ml-2 text-lg font-semibold text-[#004ac6]">ChasquiMoto</span>
+</header>
+<main class="flex-1 flex flex-col w-full px-5 pt-20 pb-6 overflow-y-auto">
+  <div class="auth-card">
+    <div class="mb-5 text-center md:text-left">
+      <h1 class="text-[24px] md:text-[32px] leading-[32px] md:leading-[40px] font-bold text-[#191b23] mb-1">Crear Cuenta</h1>
+      <p class="text-base leading-6 text-[#434655]">Únete a la revolución de la movilidad sostenible.</p>
+    </div>
+    <div id="reg-error" class="hidden bg-[#ffdad6] text-[#93000a] text-sm font-medium rounded-xl p-3 text-center mb-4"></div>
+    <div id="reg-success" class="hidden bg-[#d1fae5] text-[#065f46] text-sm font-medium rounded-xl p-3 text-center mb-4"></div>
+    <form id="reg-form" class="flex flex-col gap-4">
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1.5">Tipo de cuenta</label>
+        <div class="flex gap-3">
+          <button type="button" id="reg-role-user" class="role-btn active" data-role="user">
+            <span class="material-symbols-outlined text-[#004ac6]" style="font-variation-settings:'FILL' 1;">person</span>
+            <span class="role-label">Usuario</span>
+            <span class="role-desc">Solicito viajes</span>
+          </button>
+          <button type="button" id="reg-role-driver" class="role-btn" data-role="driver">
+            <span class="material-symbols-outlined text-[#545f73]">motorcycle</span>
+            <span class="role-label">Conductor</span>
+            <span class="role-desc">Ofrezco viajes</span>
+          </button>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-name">Nombre Completo</label>
+        <div class="relative">
+          <div class="absolute inset-y-0 left-4 flex items-center pointer-events-none text-[#737686]">
+            <span class="material-symbols-outlined">person</span>
+          </div>
+          <input class="w-full h-14 pl-12 pr-4 bg-[#ededf9] md:bg-[#f3f3fe] rounded-xl border-none text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-name" name="name" placeholder="Ej. Juan Pérez" required type="text"/>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-email">Correo Electrónico</label>
+        <div class="relative">
+          <div class="absolute inset-y-0 left-4 flex items-center pointer-events-none text-[#737686]">
+            <span class="material-symbols-outlined">mail</span>
+          </div>
+          <input class="w-full h-14 pl-12 pr-4 bg-[#ededf9] md:bg-[#f3f3fe] rounded-xl border-none text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-email" name="email" placeholder="nombre@ejemplo.com" required type="email"/>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-phone">Teléfono</label>
+        <div class="relative">
+          <div class="absolute inset-y-0 left-4 flex items-center pointer-events-none text-[#737686]">
+            <span class="material-symbols-outlined">smartphone</span>
+          </div>
+          <input class="w-full h-14 pl-12 pr-4 bg-[#ededf9] md:bg-[#f3f3fe] rounded-xl border-none text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-phone" name="phone" placeholder="+52 55 0000 0000" required type="tel"/>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-password">Contraseña</label>
+        <div class="relative">
+          <div class="absolute inset-y-0 left-4 flex items-center pointer-events-none text-[#737686]">
+            <span class="material-symbols-outlined">lock</span>
+          </div>
+          <input class="w-full h-14 pl-12 pr-12 bg-[#ededf9] md:bg-[#f3f3fe] rounded-xl border-none text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-password" name="password" placeholder="••••••••" required type="password"/>
+          <button class="absolute inset-y-0 right-4 flex items-center text-[#c3c6d7] hover:text-[#737686] transition-colors" type="button" id="reg-toggle-pass">
+            <span class="material-symbols-outlined">visibility</span>
+          </button>
+        </div>
+      </div>
+      <div id="reg-driver-fields" class="hidden flex-col gap-4 p-4 bg-[#f3f3fe] rounded-xl">
+        <p class="text-sm font-semibold text-[#004ac6]">Información del vehículo</p>
+        <div>
+          <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-car-model">Modelo</label>
+          <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-car-model" placeholder="Ej. Toyota Prius"/>
+        </div>
+        <div>
+          <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-car-color">Color</label>
+          <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-car-color" placeholder="Ej. Plata"/>
+        </div>
+        <div>
+          <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="reg-car-plate">Placa</label>
+          <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] transition-all outline-none" id="reg-car-plate" placeholder="Ej. ABC-123"/>
+        </div>
+      </div>
+      <div class="mt-1">
+        <button class="w-full h-14 bg-[#004ac6] text-white text-lg font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-95 transition-all flex items-center justify-center gap-2" type="submit">
+          <span id="reg-btn-text">Registrarse</span>
+          <span class="material-symbols-outlined">arrow_forward</span>
+        </button>
+      </div>
+      <p class="text-center text-xs text-[#737686] px-4">
+        Al registrarte, aceptas nuestros <a class="text-[#004ac6] hover:underline" href="#">Términos</a> y <a class="text-[#004ac6] hover:underline" href="#">Privacidad</a>.
+      </p>
+    </form>
+    <div class="mt-5 text-center">
+      <a href="#" onclick="APP.mostrarVista('login'); return false;" class="text-base text-[#434655] hover:text-[#004ac6] inline-flex items-center gap-1">
+        ¿Ya tienes cuenta? <span class="text-[#004ac6] font-semibold">Inicia sesión</span>
+      </a>
+    </div>
+  </div>
+</main>
+<div class="fixed -bottom-24 -left-24 w-48 h-48 md:w-64 md:h-64 bg-[#004ac6]/5 rounded-full blur-3xl pointer-events-none"></div>
+<div class="fixed -top-24 -right-24 w-64 h-64 md:w-80 md:h-80 bg-[#d5e0f8]/10 rounded-full blur-3xl pointer-events-none"></div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW: PASSENGER
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="view-passenger" class="view hidden">
+<div id="map-passenger" class="map-full"></div>
+<header class="fixed top-0 left-0 right-0 z-[1000] bg-white/80 backdrop-blur-md shadow-sm flex items-center justify-between px-3 h-11 md:px-5 md:h-14">
+  <button id="pass-menu-btn" class="material-symbols-outlined text-[#004ac6] hover:bg-[#f3f3fe] transition-colors active:scale-95 p-1.5 md:p-2 rounded-full text-[22px] md:text-[24px] cursor-pointer">menu</button>
+  <h1 class="text-[22px] md:text-[24px] font-bold text-[#004ac6] tracking-tight">ChasquiMoto</h1>
+  <div class="relative">
+    <button id="pass-avatar-btn" class="w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border-2 border-[#2563eb] bg-[#004ac6] text-white text-xs font-medium md:text-sm flex items-center justify-center cursor-pointer hover:opacity-80 transition-opacity"></button>
+    <div id="pass-dropdown" class="hidden absolute right-0 mt-2 w-48 md:w-56 bg-white rounded-xl shadow-[0_10px_30px_rgba(30,41,59,0.15)] border border-[#c3c6d7]/50 overflow-hidden z-[1001]">
+      <div class="px-3 md:px-4 py-2 md:py-3 border-b border-[#c3c6d7]/30">
+        <p id="pass-drop-name" class="text-sm font-medium text-[#191b23] truncate"></p>
+        <p id="pass-drop-email" class="text-xs text-[#434655] truncate"></p>
+        <span id="pass-drop-role" class="inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#d5e0f8] text-[#004ac6]"></span>
+      </div>
+      <button id="pass-logout-btn" class="w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-sm md:text-base text-[#191b23] hover:bg-[#ffdad6]/20 hover:text-[#ba1a1a] transition-colors cursor-pointer">
+        <span class="material-symbols-outlined text-[#737686] text-[20px] md:text-[24px]">logout</span>
+        Cerrar Sesión
+      </button>
+    </div>
+  </div>
+</header>
+<div id="pass-status-bar" class="fixed top-14 md:top-16 left-1/2 -translate-x-1/2 z-[500] hidden">
+  <div class="status-badge">
+    <span class="w-2 h-2 bg-green-500 rounded-full animate-pulse-dot"></span>
+    <span class="text-[#434655]" id="pass-status-text">Conductores disponibles cerca</span>
+  </div>
+</div>
+<div class="map-ui" id="pass-dest-card">
+  <div class="flex gap-2 md:gap-3 mb-2 md:mb-4 overflow-x-auto hide-scrollbar">
+    <button id="pass-btn-home" class="bg-white shadow-md hover:bg-[#f3f3fe] transition-all active:scale-90 flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 md:py-2.5 rounded-xl border border-[#c3c6d7]/50 whitespace-nowrap flex-shrink-0 cursor-pointer">
+      <span class="material-symbols-outlined text-[#004ac6] text-[18px] md:text-[22px]">home</span>
+      <span class="text-xs md:text-sm font-medium text-[#191b23]">Home</span>
+    </button>
+    <button id="pass-btn-work" class="bg-white shadow-md hover:bg-[#f3f3fe] transition-all active:scale-90 flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 md:py-2.5 rounded-xl border border-[#c3c6d7]/50 whitespace-nowrap flex-shrink-0 cursor-pointer">
+      <span class="material-symbols-outlined text-[#004ac6] text-[18px] md:text-[22px]">work</span>
+      <span class="text-xs md:text-sm font-medium text-[#191b23]">Office</span>
+    </button>
+  </div>
+  <div class="bg-white rounded-2xl p-3 md:p-4 shadow-[0_10px_30px_rgba(30,41,59,0.15)]">
+    <div id="pass-ride-form">
+      <form id="pass-search-form" class="flex items-center gap-2 md:gap-3 bg-[#f3f3fe] rounded-xl px-3 md:px-4 py-3 md:py-3.5 hover:bg-[#e7e7f3] transition-colors cursor-text">
+        <span class="material-symbols-outlined text-[#004ac6] text-[20px] md:text-[24px]">search</span>
+        <input id="pass-dest-input" type="text" placeholder="¿A dónde vamos?" class="flex-1 bg-transparent border-none outline-none text-sm md:text-base text-[#191b23] placeholder:text-[#737686] min-w-0"/>
+      </form>
+      <div id="pass-route-info" class="mt-3 hidden">
+        <div class="flex justify-between items-center bg-[#f9f9ff] rounded-xl p-3 md:p-4">
+          <div class="min-w-0 flex-1">
+            <p class="text-xs text-[#434655] font-medium">Distancia</p>
+            <p id="pass-dist-value" class="text-lg md:text-xl font-semibold text-[#191b23]">--</p>
+          </div>
+          <div class="text-right min-w-0 flex-1">
+            <p class="text-xs text-[#434655] font-medium">Tiempo</p>
+            <p id="pass-time-value" class="text-lg md:text-xl font-semibold text-[#191b23]">--</p>
+          </div>
+        </div>
+        <button id="pass-request-btn" class="w-full mt-3 h-12 md:h-13 bg-[#004ac6] text-white text-sm md:text-base font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+          <span class="material-symbols-outlined">motorcycle</span>
+          <span>Solicitar Viaje</span>
+        </button>
+      </div>
+    </div>
+    <div id="pass-ride-status" class="hidden"></div>
+  </div>
+</div>
+<nav class="fixed bottom-0 left-0 right-0 z-[1000] rounded-t-xl bg-white/90 backdrop-blur-md shadow-[0_-2px_12px_rgba(30,41,59,0.1)] flex justify-around items-center pb-safe pt-1 md:pt-1.5 px-3 md:px-5">
+  <button class="flex flex-col items-center gap-0.5 text-[#004ac6] py-1.5 md:py-2 hover:bg-[#d5e0f8]/20 transition-all active:scale-90 min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]" style="font-variation-settings:'FILL' 1;">motorcycle</span>
+    <span class="text-[10px] md:text-xs font-semibold">Home</span>
+  </button>
+  <button class="flex flex-col items-center gap-0.5 text-[#545f73] py-1.5 md:py-2 hover:bg-[#d5e0f8]/20 transition-all active:scale-90 min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]">history</span>
+    <span class="text-[10px] md:text-xs font-semibold">Trips</span>
+  </button>
+  <button class="flex flex-col items-center gap-0.5 text-[#545f73] py-1.5 md:py-2 hover:bg-[#d5e0f8]/20 transition-all active:scale-90 min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]">person</span>
+    <span class="text-[10px] md:text-xs font-semibold">Profile</span>
+  </button>
+</nav>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     VIEW: DRIVER
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="view-driver" class="view hidden">
+<div id="driver-dashboard">
+<div id="map-driver" class="map-full"></div>
+<header class="fixed top-0 left-0 right-0 z-[1000] bg-white/80 backdrop-blur-md shadow-sm flex items-center justify-between px-3 h-11 md:px-5 md:h-14">
+  <div class="flex items-center gap-2">
+    <span class="material-symbols-outlined text-[#004ac6] text-[22px] md:text-[24px]">motorcycle</span>
+    <h1 class="text-[18px] md:text-[22px] font-bold text-[#004ac6]">Conductor</h1>
+  </div>
+  <div class="flex items-center gap-3">
+    <span id="drv-available-badge" class="flex items-center gap-1.5 text-xs font-medium text-[#2e7d32] bg-[#e8f5e9] px-3 py-1 rounded-full">
+      <span class="w-1.5 h-1.5 bg-[#2e7d32] rounded-full"></span>
+      Disponible
+    </span>
+    <div class="relative">
+      <button id="drv-avatar-btn" class="w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border-2 border-[#2563eb] bg-[#004ac6] text-white text-xs font-medium md:text-sm flex items-center justify-center cursor-pointer hover:opacity-80 transition-opacity"></button>
+      <div id="drv-dropdown" class="hidden absolute right-0 mt-2 w-48 md:w-56 bg-white rounded-xl shadow-[0_10px_30px_rgba(30,41,59,0.15)] border border-[#c3c6d7]/50 overflow-hidden z-[1001]">
+        <div class="px-3 md:px-4 py-2 md:py-3 border-b border-[#c3c6d7]/30">
+          <p id="drv-drop-name" class="text-sm font-medium text-[#191b23] truncate"></p>
+          <p id="drv-drop-email" class="text-xs text-[#434655] truncate"></p>
+          <span id="drv-drop-role" class="inline-block mt-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#d5e0f8] text-[#004ac6]"></span>
+        </div>
+        <button id="drv-toggle-avail" class="w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-sm md:text-base text-[#191b23] hover:bg-[#f3f3fe] transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[#737686] text-[20px] md:text-[24px]">power_settings_new</span>
+          <span id="drv-toggle-text">Desconectarse</span>
+        </button>
+        <button id="drv-logout-btn" class="w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-sm md:text-base text-[#191b23] hover:bg-[#ffdad6]/20 hover:text-[#ba1a1a] transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[#737686] text-[20px] md:text-[24px]">logout</span>
+          Cerrar Sesión
+        </button>
+      </div>
+    </div>
+  </div>
+</header>
+<div id="drv-status-bar" class="fixed top-14 md:top-16 left-1/2 -translate-x-1/2 z-[500] bg-white/90 backdrop-blur shadow-lg px-4 py-1.5 md:py-2 rounded-full flex items-center gap-2 border border-[#c3c6d7] hidden">
+  <span class="w-2 h-2 bg-green-500 rounded-full animate-pulse-dot"></span>
+  <span class="text-xs md:text-sm text-[#434655] font-medium" id="drv-status-text">Esperando solicitudes...</span>
+</div>
+<div class="driver-panel">
+  <div id="drv-panel-content">
+    <div id="drv-requests-view">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-sm font-bold text-[#191b23]">Solicitudes disponibles</h2>
+        <button id="drv-refresh-btn" class="text-xs text-[#004ac6] font-medium hover:underline flex items-center gap-1 cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">refresh</span> Actualizar
+        </button>
+      </div>
+      <div id="drv-requests-list" class="space-y-2 max-h-[280px] md:max-h-[320px] overflow-y-auto hide-scrollbar">
+        <div class="text-center py-6 text-sm text-[#737686]">
+          <span class="material-symbols-outlined text-[32px] block mb-2">radar</span>
+          Esperando solicitudes de viaje...
+        </div>
+      </div>
+    </div>
+    <div id="drv-active-ride" class="hidden"></div>
+  </div>
+</div>
+<nav class="fixed bottom-0 left-0 right-0 z-[1000] rounded-t-xl bg-white/90 backdrop-blur-md shadow-[0_-2px_12px_rgba(30,41,59,0.1)] flex justify-around items-center pb-safe pt-1 md:pt-1.5 px-3 md:px-5">
+  <button class="flex flex-col items-center gap-0.5 text-[#004ac6] py-1.5 md:py-2 transition-all min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]" style="font-variation-settings:'FILL' 1;">radar</span>
+    <span class="text-[10px] md:text-xs font-semibold">Solicitudes</span>
+  </button>
+  <button class="flex flex-col items-center gap-0.5 text-[#545f73] py-1.5 md:py-2 transition-all min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]">history</span>
+    <span class="text-[10px] md:text-xs font-semibold">Historial</span>
+  </button>
+  <button class="flex flex-col items-center gap-0.5 text-[#545f73] py-1.5 md:py-2 transition-all min-w-0 cursor-pointer">
+    <span class="material-symbols-outlined text-[20px] md:text-[24px]">person</span>
+    <span class="text-[10px] md:text-xs font-semibold">Perfil</span>
+  </button>
+</nav>
+</div>
+<div id="drv-auth-overlay" class="hidden fixed inset-0 z-[2000] bg-surface flex flex-col items-center justify-center px-5 overflow-y-auto">
+  <div class="w-full max-w-sm py-8">
+    <div class="text-center mb-6">
+      <span class="material-symbols-outlined text-[#004ac6] text-[48px]" style="font-variation-settings:'FILL' 1;">motorcycle</span>
+      <h2 class="text-2xl font-bold text-[#191b23] mt-2">Zona de Conductores</h2>
+      <p class="text-sm text-[#434655] mt-1">Inicia sesión o regístrate para ofrecer viajes</p>
+    </div>
+    <div id="drv-auth-error" class="hidden bg-[#ffdad6] text-[#93000a] text-sm font-medium rounded-xl p-3 text-center mb-4"></div>
+    <div class="flex mb-4">
+      <button id="drv-auth-tab-login" class="flex-1 py-2 text-sm font-semibold text-[#004ac6] border-b-2 border-[#004ac6] cursor-pointer">Iniciar Sesión</button>
+      <button id="drv-auth-tab-reg" class="flex-1 py-2 text-sm font-semibold text-[#737686] border-b-2 border-transparent cursor-pointer">Registrarse</button>
+    </div>
+    <form id="drv-auth-login-form" class="flex flex-col gap-4">
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-login-email">Correo Electrónico</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-login-email" placeholder="nombre@ejemplo.com" type="email"/>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-login-pass">Contraseña</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-login-pass" placeholder="••••••••" type="password"/>
+      </div>
+      <button class="w-full h-14 bg-[#004ac6] text-white font-semibold rounded-xl hover:bg-[#2563eb] active:scale-95 transition-all cursor-pointer" type="submit">Iniciar Sesión</button>
+      <p class="text-center text-xs text-[#737686]">
+        <a href="#" onclick="APP.mostrarVista('passenger'); return false;" class="text-[#004ac6] font-semibold hover:underline">Ir a usuario</a>
+      </p>
+    </form>
+    <form id="drv-auth-reg-form" class="hidden flex-col gap-4">
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-reg-name">Nombre Completo</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-name" placeholder="Ej. Juan Pérez" type="text"/>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-reg-email">Correo Electrónico</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-email" placeholder="nombre@ejemplo.com" type="email"/>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-reg-phone">Teléfono</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-phone" placeholder="+52 55 0000 0000" type="tel"/>
+      </div>
+      <div>
+        <label class="text-sm font-medium text-[#434655] ml-1 block mb-1" for="drv-auth-reg-pass">Contraseña</label>
+        <input class="w-full h-14 bg-[#ededf9] px-4 rounded-xl border-none text-[#191b23] placeholder:text-[#737686] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-pass" placeholder="••••••••" type="password"/>
+      </div>
+      <div class="p-4 bg-[#f3f3fe] rounded-xl flex flex-col gap-3">
+        <p class="text-sm font-semibold text-[#004ac6]">Información del vehículo</p>
+        <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-model" placeholder="Modelo (ej. Toyota Prius)"/>
+        <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-color" placeholder="Color (ej. Plata)"/>
+        <input class="w-full h-12 px-4 bg-white rounded-xl border border-[#c3c6d7] text-[#191b23] placeholder:text-[#c3c6d7] focus:ring-2 focus:ring-[#004ac6] outline-none" id="drv-auth-reg-plate" placeholder="Placa (ej. ABC-123)"/>
+      </div>
+      <button class="w-full h-14 bg-[#004ac6] text-white font-semibold rounded-xl hover:bg-[#2563eb] active:scale-95 transition-all cursor-pointer" type="submit">Registrarse como Conductor</button>
+    </form>
+    <p class="text-center text-sm text-[#434655] mt-4">
+      <a href="#" onclick="APP.mostrarVista('landing'); return false;" class="text-[#737686] hover:text-[#004ac6]">Volver al inicio</a>
+    </p>
+  </div>
+</div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="assets/firebase-config.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

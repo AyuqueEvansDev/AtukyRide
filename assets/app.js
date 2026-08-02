@@ -1,0 +1,1485 @@
+const APP = {
+  STORAGE_KEY: 'chasquimoto_users',
+  SESSION_KEY: 'chasquimoto_session',
+  RIDES_KEY: 'chasquimoto_rides',
+
+  /* ─── MIT App Inventor communication ─── */
+
+  isMIT() {
+    return typeof window.AppInventor !== 'undefined';
+  },
+
+  enviarMIT(mensaje) {
+    try {
+      if (window.AppInventor) {
+        window.AppInventor.setWebViewString(mensaje);
+      }
+    } catch (e) { /* MIT not available */ }
+  },
+
+  navegar(url, mensajeMIT) {
+    if (this.isMIT()) {
+      if (mensajeMIT) this.enviarMIT(mensajeMIT);
+    } else {
+      this.mostrarVista(this._urlToView(url));
+    }
+  },
+
+  _urlToView(url) {
+    const page = url.split('?')[0].split('/').pop().split('.')[0];
+    const map = { index: 'landing', login: 'login', registro: 'register', principal: 'passenger', conductor: 'driver' };
+    return map[page] || 'landing';
+  },
+
+  /* ─── SPA View system ─── */
+
+  _viewReady: {},
+  _currentView: null,
+
+  mostrarVista(nombre) {
+    if (this._currentView === nombre) return;
+    const prev = this._currentView;
+    this._currentView = nombre;
+
+    document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+    const el = document.getElementById('view-' + nombre);
+    if (el) el.classList.remove('hidden');
+
+    if (!this._viewReady[nombre]) {
+      this._viewReady[nombre] = true;
+      const fn = this['_setup' + nombre.charAt(0).toUpperCase() + nombre.slice(1) + 'View'];
+      if (fn) fn.call(this);
+    }
+
+    const fnAct = this['_activate' + nombre.charAt(0).toUpperCase() + nombre.slice(1) + 'View'];
+    if (fnAct) fnAct.call(this);
+
+    this.enviarMIT('VIEW|' + nombre.toUpperCase());
+    window.location.hash = nombre;
+  },
+
+  /* ─── Cross-navigation storage (localStorage + window.name fallback) ─── */
+
+  _get(key, defaultVal) {
+    const val = localStorage.getItem(key);
+    if (val !== null) return JSON.parse(val);
+    try {
+      const all = JSON.parse(window.name || '{}');
+      if (all && key in all) return all[key];
+    } catch (e) { /* window.name not available */ }
+    return defaultVal;
+  },
+
+  _set(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+    try {
+      const all = JSON.parse(window.name || '{}');
+      all[key] = value;
+      window.name = JSON.stringify(all);
+    } catch (e) { /* window.name not available */ }
+  },
+
+  _remove(key) {
+    localStorage.removeItem(key);
+    try {
+      const all = JSON.parse(window.name || '{}');
+      delete all[key];
+      window.name = JSON.stringify(all);
+    } catch (e) { /* window.name not available */ }
+  },
+
+  getUrlParam(name) {
+    return new URLSearchParams(window.location.search).get(name);
+  },
+
+  /* ─── Auth ─── */
+
+  _usersCache: null,
+  _usersListenerAttached: false,
+
+  fsReady() {
+    return this.fbReady() && typeof firebase.firestore === 'function';
+  },
+
+  _usersDb() {
+    return firebase.firestore().collection('users');
+  },
+
+  getUsers() {
+    if (this._usersCache) return this._usersCache;
+    this._usersCache = this._get(this.STORAGE_KEY, []);
+    return this._usersCache;
+  },
+
+  saveUsers(users) {
+    this._usersCache = users;
+    this._set(this.STORAGE_KEY, users);
+    if (this.fsReady()) {
+      const current = firebase.auth().currentUser;
+      const me = current && users.find(u => u.uid === current.uid);
+      if (me) this._usersDb().doc(me.uid).set(me).catch(() => {});
+    }
+  },
+
+  _listenUsers() {
+    if (!this.fsReady() || this._usersListenerAttached) return;
+    this._usersListenerAttached = true;
+    this._usersDb().onSnapshot(
+      snap => {
+        const remote = [];
+        snap.forEach(doc => { remote.push(doc.data()); });
+        this._usersCache = remote;
+        this._set(this.STORAGE_KEY, remote);
+        this._onUsersChanged();
+      },
+      err => {
+        if (err && err.code === 'permission-denied') {
+          console.warn('Firestore: revisa las reglas de seguridad (se requiere auth).');
+        }
+      }
+    );
+  },
+
+  _onUsersChanged() {
+    const view = this._currentView;
+    const user = this.getCurrentUser();
+    if (!user) return;
+    if (view === 'driver' || view === 'passenger') {
+      const avatar = document.getElementById(view === 'driver' ? 'drv-avatar-btn' : 'pass-avatar-btn');
+      const dropName = document.getElementById(view === 'driver' ? 'drv-drop-name' : 'pass-drop-name');
+      const dropEmail = document.getElementById(view === 'driver' ? 'drv-drop-email' : 'pass-drop-email');
+      if (avatar) avatar.textContent = user.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      if (dropName) dropName.textContent = user.name;
+      if (dropEmail) dropEmail.textContent = user.email;
+    }
+    if (view === 'driver') {
+      const d = APP._drv;
+      if (d && !d.activeRideId && d.available) this._driverLoadRequests();
+    }
+  },
+
+  getSession() {
+    return this._get(this.SESSION_KEY, null);
+  },
+
+  saveSession(email, role, uid) {
+    this._set(this.SESSION_KEY, {
+      email, role, uid: uid || null, timestamp: Date.now()
+    });
+  },
+
+  clearSession() {
+    this._remove(this.SESSION_KEY);
+  },
+
+  restoreSessionFromUrl() {
+    const email = this.getUrlParam('session');
+    const role = this.getUrlParam('role');
+    if (email && role && !this.getSession()) {
+      const users = this.getUsers();
+      if (users.find(u => u.email === email)) {
+        this.saveSession(email, role);
+      }
+      try {
+        const url = new URL(window.location);
+        url.searchParams.delete('session');
+        url.searchParams.delete('role');
+        window.history.replaceState({}, '', url);
+      } catch (e) { /* URL cleanup not critical */ }
+    }
+  },
+
+  /* ─── Firebase Auth helpers ─── */
+
+  fbReady() {
+    return typeof firebase !== 'undefined'
+      && typeof firebaseConfig !== 'undefined'
+      && firebaseConfig.apiKey
+      && firebaseConfig.apiKey !== 'TU_API_KEY';
+  },
+
+  _fbErrorMessage(err) {
+    const map = {
+      'auth/email-already-in-use': 'Este correo ya está registrado.',
+      'auth/invalid-email': 'El correo electrónico no es válido.',
+      'auth/weak-password': 'La contraseña debe tener al menos 6 caracteres.',
+      'auth/user-not-found': 'Correo o contraseña incorrectos.',
+      'auth/wrong-password': 'Correo o contraseña incorrectos.',
+      'auth/too-many-requests': 'Demasiados intentos. Inténtalo más tarde.',
+      'auth/network-request-failed': 'Error de conexión. Revisa tu internet.'
+    };
+    return map[err && err.code] || (err && err.message ? err.message : 'Ocurrió un error inesperado.');
+  },
+
+  async register(name, email, phone, password, role) {
+    try {
+      const cred = await firebase.auth().createUserWithEmailAndPassword(email, password);
+      const uid = cred.user.uid;
+      const user = {
+        uid, name, email, phone, role,
+        created: Date.now()
+      };
+      if (role === 'driver') {
+        user.available = true;
+        user.car = { model: '', color: '', plate: '' };
+        user.rating = 5.0;
+        user.rides = 0;
+        user.location = null;
+      }
+      this._upsertUser(user);
+      this.saveSession(email, role, uid);
+      this.enviarMIT('REGISTER_OK');
+      return { success: true, user };
+    } catch (e) {
+      this.enviarMIT('REGISTER_ERROR');
+      return { success: false, error: this._fbErrorMessage(e) };
+    }
+  },
+
+  _upsertUser(user) {
+    const users = this.getUsers();
+    const i = users.findIndex(u => u.uid === user.uid || (u.email && u.email === user.email));
+    if (i >= 0) users[i] = user;
+    else users.push(user);
+    this.saveUsers(users);
+  },
+
+  async login(email, password) {
+    try {
+      const cred = await firebase.auth().signInWithEmailAndPassword(email, password);
+      const uid = cred.user.uid;
+      let user = this.getUsers().find(u => u.uid === uid);
+      if (!user && this.fsReady()) {
+        try {
+          const snap = await this._usersDb().doc(uid).get();
+          if (snap.exists) user = snap.data();
+        } catch (e) { /* Firestore read fallback */ }
+      }
+      if (!user) {
+        user = {
+          uid, name: cred.user.displayName || email.split('@')[0],
+          email, phone: '', role: 'user', created: Date.now()
+        };
+        this._upsertUser(user);
+      } else if (user.uid !== uid) {
+        user.uid = uid;
+        this._upsertUser(user);
+      }
+      this.saveSession(email, user.role, uid);
+      const roleLabel = user.role === 'driver' ? 'driver' : 'passenger';
+      this.enviarMIT('LOGIN_OK|' + roleLabel);
+      return { success: true, user };
+    } catch (e) {
+      this.enviarMIT('LOGIN_ERROR');
+      return { success: false, error: this._fbErrorMessage(e) };
+    }
+  },
+
+  logout() {
+    const session = this.getSession();
+    if (session && session.role === 'driver') {
+      this.setDriverAvailable(session.email, false);
+    }
+    this.clearSession();
+    firebase.auth().signOut().catch(() => {});
+    this.navegar('login.html', 'LOGOUT');
+  },
+
+  getCurrentUser() {
+    const session = this.getSession();
+    if (!session) return null;
+    const users = this.getUsers();
+    return users.find(u => u.email === session.email) || null;
+  },
+
+  requireAuth() {
+    const user = this.getCurrentUser();
+    if (!user) {
+      this.navegar('login.html', 'SESSION_EXPIRED');
+      return null;
+    }
+    return user;
+  },
+
+  requireRole(role) {
+    const user = this.requireAuth();
+    if (!user) return null;
+    if (user.role !== role) {
+      const target = user.role === 'driver' ? 'conductor.html' : 'principal.html';
+      if (!window.location.pathname.endsWith(target)) {
+        this.navegar(target, null);
+      }
+      return null;
+    }
+    return user;
+  },
+
+  /* ─── Drivers ─── */
+
+  setDriverAvailable(email, available) {
+    const users = this.getUsers();
+    const driver = users.find(u => u.email === email);
+    if (driver) {
+      driver.available = available;
+      this.saveUsers(users);
+    }
+  },
+
+  updateDriverLocation(email, lat, lng) {
+    const users = this.getUsers();
+    const driver = users.find(u => u.email === email);
+    if (driver) {
+      driver.location = { lat, lng };
+      this.saveUsers(users);
+    }
+  },
+
+  getDriverByEmail(email) {
+    return this.getUsers().find(u => u.email === email && u.role === 'driver');
+  },
+
+  /* ─── Rides ─── */
+
+  _ridesCache: null,
+  _ridesListenerAttached: false,
+
+  dbReady() {
+    return this.fbReady() && typeof firebase.database === 'function';
+  },
+
+  _ridesDb() {
+    return firebase.database().ref('rides');
+  },
+
+  getRides() {
+    if (this._ridesCache) return this._ridesCache;
+    this._ridesCache = this._get(this.RIDES_KEY, []);
+    return this._ridesCache;
+  },
+
+  saveRides(rides) {
+    this._ridesCache = rides;
+    this._set(this.RIDES_KEY, rides);
+    if (this.dbReady()) {
+      rides.forEach(r => {
+        if (r && r.id) {
+          this._ridesDb().child(r.id).set(r).catch(() => {});
+        }
+      });
+    }
+  },
+
+  _listenRides() {
+    if (!this.dbReady() || this._ridesListenerAttached) return;
+    this._ridesListenerAttached = true;
+    this._ridesDb().on('value', snap => {
+      const data = snap.val();
+      const remote = [];
+      if (data) {
+        Object.keys(data).forEach(k => { if (data[k]) remote.push(data[k]); });
+      }
+      this._ridesCache = remote;
+      this._set(this.RIDES_KEY, remote);
+      this._onRidesChanged();
+    });
+  },
+
+  _onRidesChanged() {
+    const view = this._currentView;
+    if (view === 'driver') {
+      const d = APP._drv;
+      if (!d) return;
+      if (d.activeRideId) {
+        this._driverCheckActiveRide(d.activeRideId);
+      } else if (d.available) {
+        this._driverLoadRequests();
+      }
+    } else if (view === 'passenger') {
+      const p = APP._pass;
+      if (p && p.rideId) {
+        this._passengerCheckRideStatus();
+      }
+    }
+  },
+
+  _driverCheckActiveRide(rideId) {
+    const d = APP._drv;
+    const ride = this.getRides().find(r => r.id === rideId);
+    if (!ride) return;
+    if (ride.status === 'in_progress') {
+      const userName = ride.userName || 'Usuario';
+      const initials = userName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      this._driverShowTripInProgress(ride, userName, initials);
+    } else if (ride.status === 'completed' && d.activeRideId) {
+      d.activeRideId = null;
+      this._driverShowCompletedView();
+    }
+  },
+
+  createRide(userEmail, fromName, toName, fromCoords, toCoords) {
+    const user = this.getCurrentUser();
+    const rides = this.getRides();
+    const ride = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      userEmail,
+      userName: user ? user.name : '',
+      fromName, toName,
+      fromLat: fromCoords[0], fromLng: fromCoords[1],
+      toLat: toCoords[0], toLng: toCoords[1],
+      status: 'searching',
+      createdAt: Date.now(),
+      acceptedAt: null,
+      arrivedAt: null,
+      startedAt: null,
+      completedAt: null,
+      driverLocation: null
+    };
+    rides.push(ride);
+    this.saveRides(rides);
+    return ride;
+  },
+
+  driverArrived(rideId) {
+    const rides = this.getRides();
+    const ride = rides.find(r => r.id === rideId);
+    if (!ride) return null;
+    ride.status = 'arrived';
+    ride.arrivedAt = Date.now();
+    this.saveRides(rides);
+    return ride;
+  },
+
+  startTrip(rideId) {
+    const rides = this.getRides();
+    const ride = rides.find(r => r.id === rideId);
+    if (!ride) return null;
+    ride.status = 'in_progress';
+    ride.startedAt = Date.now();
+    this.saveRides(rides);
+    return ride;
+  },
+
+  completeTrip(rideId) {
+    const rides = this.getRides();
+    const ride = rides.find(r => r.id === rideId);
+    if (!ride) return null;
+    ride.status = 'completed';
+    ride.completedAt = Date.now();
+    this.saveRides(rides);
+
+    if (ride.driverEmail) {
+      const users = this.getUsers();
+      const driver = users.find(u => u.email === ride.driverEmail);
+      if (driver) {
+        driver.available = true;
+        driver.rides++;
+        this.saveUsers(users);
+      }
+    }
+
+    return ride;
+  },
+
+  getPendingRidesForDrivers() {
+    return this.getRides().filter(r => r.status === 'searching');
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     VIEW: LANDING
+     ══════════════════════════════════════════════════════════════ */
+
+  _activateLandingView() {
+    const session = this.getSession();
+    let banner = document.getElementById('landing-banner');
+    if (session) {
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'landing-banner';
+        banner.className = 'fixed top-0 left-0 right-0 z-50 bg-[#e8f5e9] text-[#2e7d32] text-sm text-center py-2 px-4 font-medium';
+        banner.addEventListener('click', (e) => {
+          const link = e.target.closest('[data-view]');
+          if (link) this.mostrarVista(link.dataset.view);
+        });
+        document.getElementById('view-landing').prepend(banner);
+      }
+      const target = session.role === 'driver' ? 'driver' : 'passenger';
+      banner.innerHTML = `Ya has iniciado sesión. <a href="#" data-view="${target}" class="underline font-semibold">Ir a la app</a> o <a href="#" data-view="login" class="underline font-semibold">cambiar de cuenta</a>.`;
+      banner.classList.remove('hidden');
+    } else if (banner) {
+      banner.classList.add('hidden');
+    }
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     VIEW: LOGIN
+     ══════════════════════════════════════════════════════════════ */
+
+  _setupLoginView() {
+    const form = document.getElementById('login-form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value;
+      const password = document.getElementById('login-password').value;
+      const errorEl = document.getElementById('login-error');
+      const btn = form.querySelector('button[type="submit"]');
+      const btnText = btn.innerHTML;
+      this._loginBtnHTML = btnText;
+
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>';
+      errorEl.classList.add('hidden');
+
+      const result = await APP.login(email, password);
+
+      if (!result.success) {
+        btn.disabled = false;
+        btn.innerHTML = btnText;
+        errorEl.textContent = result.error;
+        errorEl.classList.remove('hidden');
+        return;
+      }
+
+      const target = result.user.role === 'driver' ? 'driver' : 'passenger';
+      setTimeout(() => { APP.mostrarVista(target); }, 800);
+    });
+
+    document.querySelectorAll('#view-login input').forEach(input => {
+      input.addEventListener('focus', () => {
+        const p = input.closest('.relative');
+        if (p) p.classList.add('scale-[1.01]');
+      });
+      input.addEventListener('blur', () => {
+        const p = input.closest('.relative');
+        if (p) p.classList.remove('scale-[1.01]');
+      });
+    });
+  },
+
+  _activateLoginView() {
+    const loginBtn = document.getElementById('login-form').querySelector('button[type="submit"]');
+    loginBtn.disabled = false;
+    if (this._loginBtnHTML) loginBtn.innerHTML = this._loginBtnHTML;
+
+    const session = this.getSession();
+    let banner = document.getElementById('login-banner');
+    if (session) {      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'login-banner';
+        banner.className = 'fixed top-0 left-0 right-0 z-50 bg-[#e8f5e9] text-[#2e7d32] text-sm text-center py-2 px-4 font-medium';
+        banner.addEventListener('click', (e) => {
+          const link = e.target.closest('[data-view]');
+          if (link) this.mostrarVista(link.dataset.view);
+        });
+        document.getElementById('view-login').prepend(banner);
+      }
+      const target = session.role === 'driver' ? 'driver' : 'passenger';
+      banner.innerHTML = `Ya has iniciado sesión. <a href="#" data-view="${target}" class="underline font-semibold">Ir a la app</a>`;
+      banner.classList.remove('hidden');
+    } else if (banner) {
+      banner.classList.add('hidden');
+    }
+    document.getElementById('login-error').classList.add('hidden');
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     VIEW: REGISTER
+     ══════════════════════════════════════════════════════════════ */
+
+  _setupRegisterView() {
+    let selectedRole = 'user';
+
+    document.getElementById('reg-role-user').addEventListener('click', () => {
+      selectedRole = 'user';
+      this._setRegisterRole('user');
+    });
+
+    document.getElementById('reg-role-driver').addEventListener('click', () => {
+      selectedRole = 'driver';
+      this._setRegisterRole('driver');
+    });
+
+    document.getElementById('reg-toggle-pass').addEventListener('click', () => {
+      const pass = document.getElementById('reg-password');
+      const isPass = pass.type === 'password';
+      pass.type = isPass ? 'text' : 'password';
+      document.getElementById('reg-toggle-pass').querySelector('span').textContent = isPass ? 'visibility_off' : 'visibility';
+    });
+
+    document.querySelectorAll('#view-register input').forEach(input => {
+      input.addEventListener('focus', () => {
+        const p = input.closest('.relative') || input.parentElement;
+        if (p) p.classList.add('scale-[1.01]');
+      });
+      input.addEventListener('blur', () => {
+        const p = input.closest('.relative') || input.parentElement;
+        if (p) p.classList.remove('scale-[1.01]');
+      });
+    });
+
+    document.getElementById('reg-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const name = document.getElementById('reg-name').value;
+      const email = document.getElementById('reg-email').value;
+      const phone = document.getElementById('reg-phone').value;
+      const password = document.getElementById('reg-password').value;
+      const errorEl = document.getElementById('reg-error');
+      const successEl = document.getElementById('reg-success');
+      const btn = document.getElementById('reg-form').querySelector('button[type="submit"]');
+      const btnText = btn.innerHTML;
+
+      errorEl.classList.add('hidden');
+      successEl.classList.add('hidden');
+
+      if (!name || !email || !phone || !password) {
+        errorEl.textContent = 'Todos los campos son obligatorios.';
+        errorEl.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>';
+
+      const result = await APP.register(name, email, phone, password, selectedRole);
+
+      if (!result.success) {
+        btn.disabled = false;
+        btn.innerHTML = btnText;
+        errorEl.textContent = result.error;
+        errorEl.classList.remove('hidden');
+        return;
+      }
+
+      if (selectedRole === 'driver') {
+        const carModel = document.getElementById('reg-car-model').value;
+        const carColor = document.getElementById('reg-car-color').value;
+        const carPlate = document.getElementById('reg-car-plate').value;
+        if (carModel && carColor && carPlate) {
+          const users = APP.getUsers();
+          const driver = users.find(u => u.email === email);
+          if (driver) {
+            driver.car = { model: carModel, color: carColor, plate: carPlate };
+            APP.saveUsers(users);
+          }
+        }
+      }
+
+      successEl.textContent = 'Cuenta creada con éxito. Redirigiendo...';
+      successEl.classList.remove('hidden');
+
+      setTimeout(() => {
+        const target = selectedRole === 'driver' ? 'driver' : 'passenger';
+        APP.mostrarVista(target);
+      }, 1500);
+    });
+  },
+
+  _setRegisterRole(role) {
+    const userBtn = document.getElementById('reg-role-user');
+    const driverBtn = document.getElementById('reg-role-driver');
+    const fields = document.getElementById('reg-driver-fields');
+    const btnText = document.getElementById('reg-btn-text');
+
+    if (role === 'user') {
+      userBtn.classList.add('active');
+      driverBtn.classList.remove('active');
+      userBtn.querySelector('.material-symbols-outlined').style.color = '#004ac6';
+      driverBtn.querySelector('.material-symbols-outlined').style.color = '#545f73';
+      fields.classList.add('hidden');
+      fields.classList.remove('flex');
+      btnText.textContent = 'Registrarse';
+    } else {
+      driverBtn.classList.add('active');
+      userBtn.classList.remove('active');
+      driverBtn.querySelector('.material-symbols-outlined').style.color = '#004ac6';
+      userBtn.querySelector('.material-symbols-outlined').style.color = '#545f73';
+      fields.classList.remove('hidden');
+      fields.classList.add('flex');
+      btnText.textContent = 'Registrarse como Conductor';
+    }
+  },
+
+  _activateRegisterView() {
+    document.getElementById('reg-error').classList.add('hidden');
+    document.getElementById('reg-success').classList.add('hidden');
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     VIEW: PASSENGER
+     ══════════════════════════════════════════════════════════════ */
+
+  _pass: {
+    map: null, userMarker: null, routeLine: null, destMarker: null,
+    userCoords: null, destCoords: null, destName: '',
+    rideId: null, notifiedStatus: null
+  },
+
+  _setupPassengerView() {
+    const p = APP._pass;
+
+    document.getElementById('pass-avatar-btn').addEventListener('click', () => {
+      document.getElementById('pass-dropdown').classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#pass-avatar-btn') && !e.target.closest('#pass-dropdown')) {
+        document.getElementById('pass-dropdown').classList.add('hidden');
+      }
+    });
+    document.getElementById('pass-logout-btn').addEventListener('click', () => APP.logout());
+
+    document.getElementById('pass-search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = document.getElementById('pass-dest-input').value;
+      if (!q.trim()) return;
+      APP._passengerSearchPlace(q);
+    });
+
+    document.getElementById('pass-request-btn').addEventListener('click', () => APP._passengerRequestRide());
+
+    document.getElementById('pass-btn-home').addEventListener('click', () => {
+      APP._passengerSearchPlace('Miraflores, Lima, Perú');
+    });
+    document.getElementById('pass-btn-work').addEventListener('click', () => {
+      APP._passengerSearchPlace('San Isidro, Lima, Perú');
+    });
+
+    window.addEventListener('resize', () => { if (p.map) setTimeout(() => p.map.invalidateSize(), 50); });
+  },
+
+  _activatePassengerView() {
+    const user = this.requireRole('user');
+    if (!user) return;
+
+    const p = APP._pass;
+
+    document.getElementById('pass-avatar-btn').textContent = user.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+    document.getElementById('pass-drop-name').textContent = user.name;
+    document.getElementById('pass-drop-email').textContent = user.email;
+    document.getElementById('pass-drop-role').textContent = 'Usuario';
+
+    this._passengerGetLocation();
+  },
+
+  _passengerInitMap(lat, lng) {
+    const p = APP._pass;
+    const w = window.innerWidth;
+
+    if (p.map) {
+      p.map.setView([lat, lng], w < 640 ? 13 : w < 1024 ? 14 : 15);
+      if (p.userMarker) p.userMarker.setLatLng([lat, lng]);
+      setTimeout(() => p.map.invalidateSize(), 50);
+      return;
+    }
+
+    p.map = L.map('map-passenger', {
+      center: [lat, lng],
+      zoom: w < 640 ? 13 : w < 1024 ? 14 : 15,
+      zoomControl: w >= 768,
+      attributionControl: false
+    });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(p.map);
+
+    const icon = L.divIcon({
+      html: '<div style="background:#004ac6;width:16px;height:16px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
+      iconSize: [16, 16], iconAnchor: [8, 8], className: ''
+    });
+    p.userMarker = L.marker([lat, lng], { icon }).addTo(p.map).bindPopup('Estás aquí').openPopup();
+    p.userCoords = [lat, lng];
+    document.getElementById('pass-status-bar').classList.remove('hidden');
+    setTimeout(() => p.map.invalidateSize(), 100);
+  },
+
+  _passengerGetLocation() {
+    const p = APP._pass;
+    if (p.map) { setTimeout(() => p.map.invalidateSize(), 50); return; }
+
+    if (!navigator.geolocation) { this._passengerInitMap(-12.0464, -77.0428); return; }
+    let geoDone = false;
+    setTimeout(() => { if (!geoDone) { geoDone = true; this._passengerInitMap(-12.0464, -77.0428); } }, 5000);
+    navigator.geolocation.getCurrentPosition(
+      pos => { if (!geoDone) { geoDone = true; this._passengerInitMap(pos.coords.latitude, pos.coords.longitude); } },
+      () => { if (!geoDone) { geoDone = true; this._passengerInitMap(-12.0464, -77.0428); } },
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 120000 }
+    );
+  },
+
+  _passengerSearchPlace(q) {
+    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=5`)
+      .then(r => r.json())
+      .then(results => {
+        if (!results || results.length === 0) { alert('No se encontró el lugar.'); return; }
+        const p = results[0];
+        this._passengerShowRoute(parseFloat(p.lat), parseFloat(p.lon), p.display_name);
+      });
+  },
+
+  _passengerGetRoute(fLat, fLng, tLat, tLng) {
+    return fetch(`https://router.project-osrm.org/route/v1/driving/${fLng},${fLat};${tLng},${tLat}?overview=full&geometries=geojson`).then(r => r.json());
+  },
+
+  _passengerShowRoute(destLat, destLng, destName) {
+    const p = APP._pass;
+    if (!p.userCoords) return;
+    if (p.routeLine) p.map.removeLayer(p.routeLine);
+    if (p.destMarker) p.map.removeLayer(p.destMarker);
+    p.destCoords = [destLat, destLng];
+    p.destName = destName;
+
+    const icon = L.divIcon({
+      html: '<div style="background:#bc4800;width:14px;height:14px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7], className: ''
+    });
+    p.destMarker = L.marker([destLat, destLng], { icon }).addTo(p.map).bindPopup(destName).openPopup();
+
+    this._passengerGetRoute(p.userCoords[0], p.userCoords[1], destLat, destLng).then(data => {
+      if (!data || !data.routes || !data.routes[0]) return;
+      const r = data.routes[0];
+      const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
+      p.routeLine = L.polyline(coords, { color: '#004ac6', weight: 5, opacity: 0.8 }).addTo(p.map);
+      p.map.fitBounds(p.routeLine.getBounds().pad(0.15));
+      document.getElementById('pass-dist-value').textContent = this._fmtDist(r.distance);
+      document.getElementById('pass-time-value').textContent = this._fmtTime(r.duration);
+      document.getElementById('pass-route-info').classList.remove('hidden');
+    });
+  },
+
+  _fmtDist(m) { return m >= 1000 ? `${(m/1000).toFixed(1)} km` : `${Math.round(m)} m`; },
+  _fmtTime(s) {
+    const m = Math.round(s / 60);
+    return m >= 60 ? `${Math.floor(m/60)}h ${m%60}min` : `${m} min`;
+  },
+
+  _passengerResetUI() {
+    const p = APP._pass;
+    if (p.routeLine) { p.map.removeLayer(p.routeLine); p.routeLine = null; }
+    if (p.destMarker) { p.map.removeLayer(p.destMarker); p.destMarker = null; }
+    document.getElementById('pass-route-info').classList.add('hidden');
+    document.getElementById('pass-ride-form').classList.remove('hidden');
+    document.getElementById('pass-ride-status').classList.add('hidden');
+    document.getElementById('pass-ride-status').innerHTML = '';
+    document.getElementById('pass-dest-input').value = '';
+    p.destCoords = null;
+    p.destName = '';
+    p.rideId = null;
+    p.notifiedStatus = null;
+  },
+
+  _passengerCheckRideStatus() {
+    const p = APP._pass;
+    if (!p.rideId) return;
+    const ride = this.getRides().find(r => r.id === p.rideId);
+    if (!ride) return;
+
+    if (ride.status === 'accepted' && p.notifiedStatus !== 'accepted') {
+      p.notifiedStatus = 'accepted';
+      const driver = ride.driverName
+        ? {
+            name: ride.driverName,
+            car: ride.driverCar || { color: '', model: '', plate: '' },
+            rating: ride.driverRating || 5.0,
+            rides: ride.driverRides || 0
+          }
+        : this.getDriverByEmail(ride.driverEmail);
+      if (driver) this._passengerShowDriverFound(driver);
+    }
+
+    if (ride.status === 'arrived' && p.notifiedStatus !== 'arrived') {
+      p.notifiedStatus = 'arrived';
+      this._passengerShowDriverArrived();
+    }
+
+    if (ride.status === 'completed' && p.notifiedStatus !== 'completed') {
+      p.notifiedStatus = 'completed';
+      this._passengerCompletedTrip();
+    }
+  },
+
+  _passengerRequestRide() {
+    const p = APP._pass;
+    if (!p.destCoords || !p.userCoords) return;
+
+    const user = this.getCurrentUser();
+    if (!user) return;
+
+    const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords);
+    p.rideId = ride.id;
+    p.notifiedStatus = null;
+    this.enviarMIT('RIDE_REQUESTED');
+
+    document.getElementById('pass-ride-form').classList.add('hidden');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.classList.remove('hidden');
+    statusView.innerHTML = `
+      <div class="text-center py-6 animate-slide-up">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#eeefff] rounded-full mb-4 animate-search-pulse">
+          <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">radar</span>
+        </div>
+        <p class="text-base font-semibold text-[#191b23]">Buscando conductor</p>
+        <p class="text-sm text-[#434655] mt-1">Esperando a que un conductor acepte tu solicitud...</p>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = 'Buscando conductor...';
+  },
+
+  _passengerShowDriverFound(driver) {
+    this.enviarMIT('DRIVER_FOUND');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up">
+        <div class="flex items-center gap-3 p-3 bg-[#f0f7ff] rounded-xl">
+          <div class="w-12 h-12 rounded-full bg-[#004ac6] text-white flex items-center justify-center text-lg font-bold flex-shrink-0">
+            ${driver.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2)}
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-semibold text-[#191b23]">${driver.name}</p>
+            <p class="text-xs text-[#434655]">${driver.car.color} ${driver.car.model} · ${driver.car.plate}</p>
+            <div class="flex items-center gap-1 mt-0.5">
+              <span class="material-symbols-outlined text-[13px] text-[#f59e0b]" style="font-variation-settings:'FILL' 1;">star</span>
+              <span class="text-xs text-[#434655]">${driver.rating} · ${driver.rides} viajes</span>
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 text-center">
+          <p class="text-sm font-medium text-[#191b23]">Conductor asignado</p>
+          <p class="text-xs text-[#434655] mt-0.5">Se dirige a tu ubicación...</p>
+          <div class="mt-2 flex items-center justify-center gap-4 text-xs text-[#434655]">
+            <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">motorcycle</span> 2 min</span>
+            <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">location_on</span> 0.5 km</span>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = 'Conductor en camino';
+  },
+
+  _passengerShowDriverArrived() {
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up">
+        <div class="flex items-center gap-3 p-3 bg-[#e8f5e9] rounded-xl mb-3">
+          <span class="material-symbols-outlined text-[#2e7d32] text-[28px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+          <div>
+            <p class="text-sm font-semibold text-[#191b23]">Conductor llegó</p>
+            <p class="text-xs text-[#434655]">Ya está en tu ubicación</p>
+          </div>
+        </div>
+        <button id="pass-start-trip-btn" class="w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+          <span class="material-symbols-outlined">play_arrow</span>
+          Iniciar Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = 'Conductor llegó';
+
+    document.getElementById('pass-start-trip-btn').addEventListener('click', () => {
+      APP.startTrip(APP._pass.rideId);
+      APP._passengerCurrentTrip();
+    }, { once: true });
+  },
+
+  _passengerCurrentTrip() {
+    this.enviarMIT('RIDE_STARTED');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up">
+        <div class="flex items-center gap-3 p-3 bg-[#e8f5e9] rounded-xl mb-3">
+          <div class="animate-pulse-dot w-3 h-3 bg-[#2e7d32] rounded-full flex-shrink-0"></div>
+          <div>
+            <p class="text-sm font-semibold text-[#191b23]">En viaje</p>
+            <p class="text-xs text-[#434655]">Dirigiéndose a ${APP._pass.destName}</p>
+          </div>
+        </div>
+        <div class="p-3 bg-[#f9f9ff] rounded-xl text-center">
+          <p class="text-xs text-[#434655]">Tiempo estimado de llegada</p>
+          <p class="text-2xl font-bold text-[#004ac6] mt-1">5 min</p>
+        </div>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = 'En viaje';
+  },
+
+  _passengerCompletedTrip() {
+    this.enviarMIT('RIDE_COMPLETED');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#e8f5e9] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#2e7d32] text-[36px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+        </div>
+        <p class="text-lg font-bold text-[#191b23]">Viaje completado</p>
+        <p class="text-sm text-[#434655] mt-1">Gracias por viajar con ChasquiMoto</p>
+        <button id="pass-new-ride-btn" class="mt-4 w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
+          Nuevo Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-bar').classList.add('hidden');
+    document.getElementById('pass-status-text').textContent = 'Viaje completado';
+
+    document.getElementById('pass-new-ride-btn').addEventListener('click', () => {
+      this._passengerResetUI();
+      document.getElementById('pass-status-bar').classList.remove('hidden');
+      document.getElementById('pass-status-text').textContent = 'Conductores disponibles cerca';
+    }, { once: true });
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     VIEW: DRIVER
+     ══════════════════════════════════════════════════════════════ */
+
+  _drv: {
+    map: null, marker: null, pickupMarker: null, routeLine: null,
+    available: true, activeRideId: null
+  },
+
+  _setupDriverView() {
+    const d = APP._drv;
+
+    document.getElementById('drv-avatar-btn').addEventListener('click', () => {
+      document.getElementById('drv-dropdown').classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#drv-avatar-btn') && !e.target.closest('#drv-dropdown')) {
+        document.getElementById('drv-dropdown').classList.add('hidden');
+      }
+    });
+    document.getElementById('drv-logout-btn').addEventListener('click', () => APP.logout());
+
+    document.getElementById('drv-toggle-avail').addEventListener('click', () => {
+      d.available = !d.available;
+      const driver = APP.getCurrentUser();
+      if (driver) APP.setDriverAvailable(driver.email, d.available);
+      APP._driverUpdateAvailUI();
+    });
+
+    document.getElementById('drv-refresh-btn').addEventListener('click', () => APP._driverLoadRequests());
+
+    let _drvResizeTimer = null;
+    const _drvInvalidateMap = () => {
+      if (!APP._drv.map) return;
+      clearTimeout(_drvResizeTimer);
+      _drvResizeTimer = setTimeout(() => {
+        APP._drv.map.invalidateSize();
+      }, 60);
+    };
+    window.addEventListener('resize', _drvInvalidateMap);
+    window.addEventListener('orientationchange', _drvInvalidateMap);
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evt => {
+      document.addEventListener(evt, () => {
+        setTimeout(_drvInvalidateMap, 150);
+        setTimeout(_drvInvalidateMap, 450);
+      });
+    });
+
+    /* Auth overlay tabs */
+    document.getElementById('drv-auth-tab-login').addEventListener('click', () => {
+      document.getElementById('drv-auth-tab-login').className = 'flex-1 py-2 text-sm font-semibold text-[#004ac6] border-b-2 border-[#004ac6] cursor-pointer';
+      document.getElementById('drv-auth-tab-reg').className = 'flex-1 py-2 text-sm font-semibold text-[#737686] border-b-2 border-transparent cursor-pointer';
+      document.getElementById('drv-auth-login-form').classList.remove('hidden');
+      document.getElementById('drv-auth-reg-form').classList.add('hidden');
+    });
+
+    document.getElementById('drv-auth-tab-reg').addEventListener('click', () => {
+      document.getElementById('drv-auth-tab-reg').className = 'flex-1 py-2 text-sm font-semibold text-[#004ac6] border-b-2 border-[#004ac6] cursor-pointer';
+      document.getElementById('drv-auth-tab-login').className = 'flex-1 py-2 text-sm font-semibold text-[#737686] border-b-2 border-transparent cursor-pointer';
+      document.getElementById('drv-auth-reg-form').classList.remove('hidden');
+      document.getElementById('drv-auth-login-form').classList.add('hidden');
+    });
+
+    document.getElementById('drv-auth-login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('drv-auth-login-email').value;
+      const password = document.getElementById('drv-auth-login-pass').value;
+      const errorEl = document.getElementById('drv-auth-error');
+      const btn = document.getElementById('drv-auth-login-form').querySelector('button[type="submit"]');
+      const btnText = btn.innerHTML;
+      errorEl.classList.add('hidden');
+
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>';
+
+      const result = await APP.login(email, password);
+      if (!result.success) {
+        btn.disabled = false;
+        btn.innerHTML = btnText;
+        errorEl.textContent = result.error;
+        errorEl.classList.remove('hidden');
+        return;
+      }
+      if (result.user.role !== 'driver') {
+        btn.disabled = false;
+        btn.innerHTML = btnText;
+        errorEl.textContent = 'Esta cuenta no es de conductor. Usa una cuenta de conductor.';
+        errorEl.classList.remove('hidden');
+        APP.logout();
+        return;
+      }
+      APP.mostrarVista('driver');
+    });
+
+    document.getElementById('drv-auth-reg-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('drv-auth-reg-name').value;
+      const email = document.getElementById('drv-auth-reg-email').value;
+      const phone = document.getElementById('drv-auth-reg-phone').value;
+      const password = document.getElementById('drv-auth-reg-pass').value;
+      const carModel = document.getElementById('drv-auth-reg-model').value;
+      const carColor = document.getElementById('drv-auth-reg-color').value;
+      const carPlate = document.getElementById('drv-auth-reg-plate').value;
+      const errorEl = document.getElementById('drv-auth-error');
+      const btn = document.getElementById('drv-auth-reg-form').querySelector('button[type="submit"]');
+      const btnText = btn.innerHTML;
+      errorEl.classList.add('hidden');
+
+      if (!name || !email || !phone || !password || !carModel || !carColor || !carPlate) {
+        errorEl.textContent = 'Todos los campos son obligatorios.';
+        errorEl.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>';
+
+      const result = await APP.register(name, email, phone, password, 'driver');
+      if (!result.success) {
+        btn.disabled = false;
+        btn.innerHTML = btnText;
+        errorEl.textContent = result.error;
+        errorEl.classList.remove('hidden');
+        return;
+      }
+
+      const users = APP.getUsers();
+      const driverUser = users.find(u => u.email === email);
+      if (driverUser) {
+        driverUser.car = { model: carModel, color: carColor, plate: carPlate };
+        APP.saveUsers(users);
+      }
+
+      APP.mostrarVista('driver');
+    });
+  },
+
+  _activateDriverView() {
+    const user = this.getCurrentUser();
+    const overlay = document.getElementById('drv-auth-overlay');
+    const dash = document.getElementById('driver-dashboard');
+
+    if (!user || user.role !== 'driver') {
+      overlay.classList.remove('hidden');
+      dash.classList.add('hidden');
+      document.getElementById('drv-auth-error').classList.add('hidden');
+      return;
+    }
+
+    overlay.classList.add('hidden');
+    dash.classList.remove('hidden');
+    const d = APP._drv;
+
+    document.getElementById('drv-avatar-btn').textContent = user.name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+    document.getElementById('drv-drop-name').textContent = user.name;
+    document.getElementById('drv-drop-email').textContent = user.email;
+    document.getElementById('drv-drop-role').textContent = 'Conductor';
+    if (user.car) {
+      document.getElementById('drv-drop-name').textContent = user.name + ' · ' + user.car.plate;
+    }
+
+    d.available = user.available !== false;
+    this._driverUpdateAvailUI();
+
+    this._driverInitMap();
+    this._driverLoadRequests();
+  },
+
+  _driverUpdateAvailUI() {
+    const d = APP._drv;
+    const badge = document.getElementById('drv-available-badge');
+    const text = document.getElementById('drv-toggle-text');
+
+    if (d.available) {
+      badge.innerHTML = '<span class="w-1.5 h-1.5 bg-[#2e7d32] rounded-full"></span> Disponible';
+      badge.className = 'flex items-center gap-1.5 text-xs font-medium text-[#2e7d32] bg-[#e8f5e9] px-3 py-1 rounded-full';
+      text.textContent = 'Desconectarse';
+      document.getElementById('drv-status-bar').classList.remove('hidden');
+      this._driverLoadRequests();
+    } else {
+      badge.innerHTML = '<span class="w-1.5 h-1.5 bg-[#737686] rounded-full"></span> Desconectado';
+      badge.className = 'flex items-center gap-1.5 text-xs font-medium text-[#737686] bg-[#f3f3fe] px-3 py-1 rounded-full';
+      text.textContent = 'Conectarse';
+      document.getElementById('drv-status-bar').classList.add('hidden');
+    }
+  },
+
+  _driverInitMap() {
+    const d = APP._drv;
+    if (d.map) { setTimeout(() => d.map.invalidateSize(), 50); return; }
+
+    const driver = this.getCurrentUser();
+    if (!driver) return;
+
+    if (!navigator.geolocation) {
+      this._driverInitMapWithCoords(-12.0464, -77.0428);
+      return;
+    }
+    let geoDone = false;
+    setTimeout(() => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(-12.0464, -77.0428); } }, 5000);
+    navigator.geolocation.getCurrentPosition(
+      pos => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(pos.coords.latitude, pos.coords.longitude); } },
+      () => { if (!geoDone) { geoDone = true; this._driverInitMapWithCoords(-12.0464, -77.0428); } },
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 120000 }
+    );
+  },
+
+  _driverInitMapWithCoords(lat, lng) {
+    const d = APP._drv;
+    const w = window.innerWidth;
+
+    const driver = this.getCurrentUser();
+    if (!driver) return;
+
+    d.map = L.map('map-driver', {
+      center: [lat, lng],
+      zoom: w < 640 ? 12 : 13,
+      zoomControl: w >= 768,
+      attributionControl: false
+    });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(d.map);
+
+    const icon = L.divIcon({
+      html: '<div style="background:#004ac6;width:16px;height:16px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
+      iconSize: [16, 16], iconAnchor: [8, 8], className: ''
+    });
+    d.marker = L.marker([lat, lng], { icon }).addTo(d.map).bindPopup('Tu ubicación').openPopup();
+    this.updateDriverLocation(driver.email, lat, lng);
+    document.getElementById('drv-status-bar').classList.remove('hidden');
+    setTimeout(() => d.map.invalidateSize(), 100);
+  },
+
+  _driverLoadRequests() {
+    const rides = this.getPendingRidesForDrivers();
+    const list = document.getElementById('drv-requests-list');
+
+    if (rides.length === 0) {
+      list.innerHTML = `
+        <div class="text-center py-6 text-sm text-[#737686]">
+          <span class="material-symbols-outlined text-[32px] block mb-2">radar</span>
+          Esperando solicitudes de viaje...
+        </div>
+      `;
+      return;
+    }
+
+    list.innerHTML = rides.map(r => {
+      const userName = r.userName || 'Usuario';
+      const initials = userName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      return `
+        <div class="request-card animate-slide-up">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-[#2563eb]/10 text-[#004ac6] flex items-center justify-center text-base font-bold flex-shrink-0">${initials}</div>
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-semibold text-[#191b23]">${userName}</p>
+              <p class="text-xs text-[#434655] truncate">${r.fromName || 'Recoger'} → ${r.toName ? r.toName.slice(0, 40) : 'Destino'}</p>
+            </div>
+          </div>
+          <button class="drv-accept-btn w-full mt-3 h-10 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">
+            Aceptar Viaje
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    list.querySelectorAll('.drv-accept-btn').forEach(btn => {
+      btn.addEventListener('click', () => this._driverAcceptRide(btn.dataset.rideId));
+    });
+  },
+
+  _driverAcceptRide(rideId) {
+    const d = APP._drv;
+    const ride = this.getRides().find(r => r.id === rideId);
+    if (!ride || ride.status !== 'searching') {
+      this._driverLoadRequests();
+      return;
+    }
+
+    const rides = this.getRides();
+    const r = rides.find(x => x.id === rideId);
+    if (!r) return;
+
+    const driver = this.getCurrentUser();
+    if (!driver) return;
+
+    r.driverEmail = driver.email;
+    r.driverName = driver.name;
+    r.driverCar = driver.car || { color: '', model: '', plate: '' };
+    r.driverRating = driver.rating || 5.0;
+    r.driverRides = driver.rides || 0;
+    r.status = 'accepted';
+    r.acceptedAt = Date.now();
+    this.saveRides(rides);
+    this.setDriverAvailable(driver.email, false);
+    d.activeRideId = rideId;
+    this.enviarMIT('RIDE_ACCEPTED');
+
+    document.getElementById('drv-available-badge').innerHTML = '<span class="w-1.5 h-1.5 bg-[#f59e0b] rounded-full"></span> En viaje';
+    document.getElementById('drv-available-badge').className = 'flex items-center gap-1.5 text-xs font-medium text-[#f59e0b] bg-[#fef3c7] px-3 py-1 rounded-full';
+
+    this._driverShowActiveRide(r);
+  },
+
+  _driverShowActiveRide(ride) {
+    const userName = ride.userName || 'Usuario';
+    const initials = userName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+
+    document.getElementById('drv-requests-view').classList.add('hidden');
+    const activeView = document.getElementById('drv-active-ride');
+    activeView.classList.remove('hidden');
+    document.getElementById('drv-status-text').textContent = 'Viaje aceptado';
+
+    const d = APP._drv;
+    if (d.pickupMarker) d.map.removeLayer(d.pickupMarker);
+
+    const userIcon = L.divIcon({
+      html: '<div style="background:#bc4800;width:14px;height:14px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
+      iconSize: [14, 14], iconAnchor: [7, 7], className: ''
+    });
+
+    if (ride.fromLat && ride.fromLng) {
+      d.pickupMarker = L.marker([ride.fromLat, ride.fromLng], { icon: userIcon }).addTo(d.map)
+        .bindPopup(`<b>${userName}</b><br/>Punto de recogida`);
+      if (d.marker) {
+        const group = L.featureGroup([d.marker, d.pickupMarker]);
+        d.map.fitBounds(group.getBounds().pad(0.2));
+      }
+    }
+
+    activeView.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 md:p-5 shadow-[0_10px_30px_rgba(30,41,59,0.15)] animate-slide-up">
+        <div class="flex items-center gap-3 mb-4">
+          <div class="w-12 h-12 rounded-full bg-[#2563eb]/10 text-[#004ac6] flex items-center justify-center text-lg font-bold flex-shrink-0">${initials}</div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-bold text-[#191b23]">${userName}</p>
+            <p class="text-xs text-[#434655] truncate">${ride.toName ? ride.toName.slice(0, 50) : 'Destino'}</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 p-3 bg-[#fef3c7] rounded-xl mb-4">
+          <span class="material-symbols-outlined text-[#f59e0b]" style="font-variation-settings:'FILL' 1;">info</span>
+          <p class="text-xs text-[#92400e]">Dirígete al punto de recogida del usuario.</p>
+        </div>
+        <div class="flex gap-3">
+          <button id="drv-arrived-btn" class="flex-1 h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] transition-all cursor-pointer">
+            Llegué al usuario
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('drv-arrived-btn').addEventListener('click', () => {
+      this.driverArrived(ride.id);
+      this._driverShowArrivedView(ride, userName, initials);
+    }, { once: true });
+  },
+
+  _driverShowArrivedView(ride, userName, initials) {
+    this.enviarMIT('DRIVER_ARRIVED');
+    const activeView = document.getElementById('drv-active-ride');
+    document.getElementById('drv-status-text').textContent = 'Llegaste al usuario';
+
+    activeView.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 md:p-5 shadow-[0_10px_30px_rgba(30,41,59,0.15)] animate-slide-up">
+        <div class="flex items-center gap-3 mb-4">
+          <div class="w-12 h-12 rounded-full bg-[#e8f5e9] text-[#2e7d32] flex items-center justify-center">
+            <span class="material-symbols-outlined text-[28px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-bold text-[#191b23]">${userName}</p>
+            <p class="text-xs text-[#2e7d32] font-medium">Llegaste al usuario</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 p-3 bg-[#e8f5e9] rounded-xl mb-4">
+          <span class="material-symbols-outlined text-[#2e7d32]">hourglass_top</span>
+          <p class="text-xs text-[#1b5e20]">Esperando que el usuario inicie el viaje...</p>
+        </div>
+      </div>
+    `;
+  },
+
+  _driverShowTripInProgress(ride, userName, initials) {
+    this.enviarMIT('RIDE_STARTED');
+    const activeView = document.getElementById('drv-active-ride');
+    document.getElementById('drv-status-text').textContent = 'Viaje en curso';
+
+    activeView.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 md:p-5 shadow-[0_10px_30px_rgba(30,41,59,0.15)] animate-slide-up">
+        <div class="flex items-center gap-3 mb-4">
+          <div class="animate-pulse-dot w-3 h-3 bg-[#004ac6] rounded-full flex-shrink-0"></div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-bold text-[#191b23]">Viaje en curso</p>
+            <p class="text-xs text-[#434655]">Llevando a ${userName} al destino</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 p-3 bg-[#f0f7ff] rounded-xl mb-4">
+          <span class="material-symbols-outlined text-[#004ac6]">location_on</span>
+          <p class="text-xs text-[#434655]">Destino: ${ride.toName ? ride.toName.slice(0, 60) : 'Destino'}</p>
+        </div>
+        <button id="drv-complete-btn" class="w-full h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] transition-all cursor-pointer">
+          Completar Viaje
+        </button>
+      </div>
+    `;
+
+    document.getElementById('drv-complete-btn').addEventListener('click', () => {
+      this.completeTrip(ride.id);
+      this._driverShowCompletedView();
+    }, { once: true });
+  },
+
+  _driverShowCompletedView() {
+    this.enviarMIT('RIDE_COMPLETED');
+    const activeView = document.getElementById('drv-active-ride');
+    document.getElementById('drv-status-text').textContent = 'Viaje completado';
+    document.getElementById('drv-available-badge').innerHTML = '<span class="w-1.5 h-1.5 bg-[#2e7d32] rounded-full"></span> Disponible';
+    document.getElementById('drv-available-badge').className = 'flex items-center gap-1.5 text-xs font-medium text-[#2e7d32] bg-[#e8f5e9] px-3 py-1 rounded-full';
+
+    activeView.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 md:p-5 shadow-[0_10px_30px_rgba(30,41,59,0.15)] animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-14 h-14 bg-[#e8f5e9] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#2e7d32] text-[32px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+        </div>
+        <p class="text-base font-bold text-[#191b23]">Viaje completado</p>
+        <p class="text-sm text-[#434655] mt-1">Gracias por conducir con ChasquiMoto</p>
+        <button id="drv-back-btn" class="mt-4 w-full h-11 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] transition-all cursor-pointer">
+          Buscar más viajes
+        </button>
+      </div>
+    `;
+
+    document.getElementById('drv-back-btn').addEventListener('click', () => {
+      const d = APP._drv;
+      d.activeRideId = null;
+      document.getElementById('drv-active-ride').classList.add('hidden');
+      document.getElementById('drv-requests-view').classList.remove('hidden');
+      document.getElementById('drv-status-text').textContent = 'Esperando solicitudes...';
+      if (d.pickupMarker) { d.map.removeLayer(d.pickupMarker); d.pickupMarker = null; }
+      if (d.routeLine) { d.map.removeLayer(d.routeLine); d.routeLine = null; }
+      const c = d.marker.getLatLng();
+      d.map.setView([c.lat, c.lng], 13);
+      this._driverLoadRequests();
+    }, { once: true });
+  },
+
+  /* ══════════════════════════════════════════════════════════════
+     INIT
+     ══════════════════════════════════════════════════════════════ */
+
+  init() {
+    this._listenRides();
+    this._listenUsers();
+    const hash = window.location.hash.replace('#', '') || 'landing';
+    this.mostrarVista(hash);
+  }
+};
+
+/* ─── Bootstrap ─── */
+
+APP.restoreSessionFromUrl();
+APP.init();
