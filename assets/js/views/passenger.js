@@ -1,0 +1,447 @@
+Object.assign(APP, {
+  _pass: {
+    map: null, userMarker: null, routeLine: null, destMarker: null, startMarker: null,
+    userCoords: null, destCoords: null, destName: '',
+    rideId: null, notifiedStatus: null,
+    trip: { dist: 0, fare: null }
+  },
+
+  _setupPassengerView() {
+    const p = APP._pass;
+
+    document.getElementById('pass-avatar-btn').addEventListener('click', () => {
+      document.getElementById('pass-dropdown').classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#pass-avatar-btn') && !e.target.closest('#pass-dropdown')) {
+        document.getElementById('pass-dropdown').classList.add('hidden');
+      }
+    });
+    document.getElementById('pass-logout-btn').addEventListener('click', () => APP.logout());
+
+    document.getElementById('pass-search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = document.getElementById('pass-dest-input').value;
+      if (!q.trim()) return;
+      APP._passengerSearchPlace(q);
+    });
+
+    document.getElementById('pass-start-btn').addEventListener('click', () => APP._passengerStartDirectRide());
+
+    document.getElementById('pass-btn-home').addEventListener('click', () => {
+      APP._passengerSearchPlace('Miraflores, Lima, Perú');
+    });
+
+    document.getElementById('pass-nav-history').addEventListener('click', () => APP._openPassengerHistory());
+    document.getElementById('pass-history-back').addEventListener('click', () => APP._closePassengerHistory());
+    document.getElementById('pass-nav-home').addEventListener('click', () => {
+      APP._closePassengerHistory();
+      APP._closePassengerProfile();
+    });
+    document.getElementById('pass-nav-profile').addEventListener('click', () => {
+      const v = document.getElementById('pass-profile-view');
+      if (v.classList.contains('hidden')) APP._openPassengerProfile();
+      else APP._closePassengerProfile();
+    });
+    document.getElementById('pass-profile-back').addEventListener('click', () => APP._closePassengerProfile());
+
+    window.addEventListener('resize', () => { if (p.map) setTimeout(() => p.map.invalidateSize(), 50); });
+  },
+
+  _activatePassengerView() {
+    const user = this.requireRole('user');
+    if (!user) return;
+
+    const p = APP._pass;
+
+    this._avatarRender(document.getElementById('pass-avatar-btn'), user);
+    document.getElementById('pass-drop-name').textContent = user.name;
+    document.getElementById('pass-drop-email').textContent = user.email;
+    document.getElementById('pass-drop-role').textContent = 'Usuario';
+
+    this._passengerRestoreRide();
+    if (!p.rideId) {
+      document.getElementById('pass-status-text').textContent = this.UI.TEXT_MAP_HINT;
+    }
+    this._passengerGetLocation();
+  },
+
+  _passengerRestoreRide() {
+    const p = APP._pass;
+    const stored = this._get(this.ACTIVE_RIDE_KEY, null);
+    if (!stored || !stored.rideId) return;
+    if (p.rideId && p.rideId === stored.rideId) return;
+
+    const user = this.getCurrentUser();
+    const ride = this.getRides().find(r => r.id === stored.rideId);
+    if (!ride || !user || ride.userEmail !== user.email) {
+      this._remove(this.ACTIVE_RIDE_KEY);
+      return;
+    }
+
+    p.rideId = ride.id;
+    p.notifiedStatus = ride.status;
+
+    if (ride.status === 'searching') {
+      p.notifiedStatus = null;
+      this._passengerShowSearching();
+    } else if (ride.status === 'accepted') {
+      const driver = this.getDriverByEmail(ride.driverEmail);
+      if (driver) this._passengerShowDriverFound(driver);
+    } else if (ride.status === 'arrived') {
+      this._passengerShowDriverArrived();
+    } else if (ride.status === 'in_progress') {
+      p.destCoords = [ride.toLat, ride.toLng];
+      p.destName = ride.toName || 'Destino';
+      this._passengerBeginTrip();
+    } else {
+      p.rideId = null;
+      p.notifiedStatus = null;
+      this._remove(this.ACTIVE_RIDE_KEY);
+    }
+  },
+
+  _passengerResumeAfterMapReady() {
+    const p = APP._pass;
+    const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
+    if (!ride || ride.status !== 'in_progress') return;
+    this._passengerBeginTrip();
+  },
+
+  _passengerInitMap(lat, lng) {
+    const p = APP._pass;
+    const w = window.innerWidth;
+
+    if (p.map) {
+      p.map.setView([lat, lng], w < 640 ? 16 : 17);
+      if (p.userMarker) p.userMarker.setLatLng([lat, lng]);
+      setTimeout(() => p.map.invalidateSize(), 50);
+      this._passengerResumeAfterMapReady();
+      return;
+    }
+
+    p.map = this._createMap('map-passenger', [lat, lng], w < 640 ? 16 : 17);
+    p.map.on('click', e => {
+      if (p.rideId) return;
+      this._passengerSelectDest(e.latlng.lat, e.latlng.lng);
+    });
+    p.map.getContainer().style.cursor = 'crosshair';
+
+    p.userMarker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 16) }).addTo(p.map).bindPopup('Estás aquí').openPopup();
+    p.userCoords = [lat, lng];
+    document.getElementById('pass-status-bar').classList.remove('hidden');
+    document.getElementById('pass-status-text').textContent = this.UI.TEXT_MAP_HINT;
+    setTimeout(() => p.map.invalidateSize(), 100);
+    this._passengerResumeAfterMapReady();
+  },
+
+  _passengerGetLocation() {
+    const p = APP._pass;
+    if (p.map) { setTimeout(() => p.map.invalidateSize(), 50); return; }
+
+    this._startTracking((lat, lng) => {
+      this._passengerInitMap(lat, lng);
+    });
+  },
+
+  _passengerSearchPlace(q) {
+    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=5`)
+      .then(r => r.json())
+      .then(results => {
+        if (!results || results.length === 0) { alert('No se encontró el lugar.'); return; }
+        const p = results[0];
+        this._passengerShowRoute(parseFloat(p.lat), parseFloat(p.lon), p.display_name);
+      })
+      .catch(() => alert('No se pudo buscar el lugar. Revisa tu conexión.'));
+  },
+
+  _passengerGetRoute(fLat, fLng, tLat, tLng) {
+    return fetch(`https://router.project-osrm.org/route/v1/driving/${fLng},${fLat};${tLng},${tLat}?overview=full&geometries=geojson`).then(r => r.json());
+  },
+
+  _passengerSelectDest(lat, lng) {
+    const p = APP._pass;
+    if (p.rideId) return;
+    this._passengerShowRoute(lat, lng, 'Destino seleccionado');
+    fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
+      .then(r => r.json())
+      .then(d => {
+        if (d && d.display_name && p.destCoords && p.destCoords[0] === lat && p.destCoords[1] === lng) {
+          p.destName = d.display_name;
+          if (p.destMarker) p.destMarker.setPopupContent(d.display_name).openPopup();
+        }
+      })
+      .catch(() => {});
+  },
+
+  _passengerAddStartMarker(lat, lng, name) {
+    const p = APP._pass;
+    if (!p.map) return;
+    if (p.startMarker) p.map.removeLayer(p.startMarker);
+    p.startMarker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.start, 14) }).addTo(p.map).bindPopup(name || 'Punto de partida');
+  },
+
+  _passengerStartDirectRide() {
+    const p = APP._pass;
+    if (!p.destCoords || !p.userCoords) return;
+    const user = this.getCurrentUser();
+    if (!user) return;
+
+    const rides = this.getRides();
+    const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords);
+    ride.status = 'in_progress';
+    ride.startedAt = Date.now();
+    p.rideId = ride.id;
+    p.notifiedStatus = 'in_progress';
+    this.saveRides(rides);
+    this._set(this.ACTIVE_RIDE_KEY, { rideId: ride.id });
+    this._passengerBeginTrip();
+  },
+
+  _passengerShowRoute(destLat, destLng, destName) {
+    const p = APP._pass;
+    if (!p.userCoords) return;
+    this._passengerClearRoute();
+    p.destCoords = [destLat, destLng];
+    p.destName = destName;
+
+    this._passengerAddStartMarker(p.userCoords[0], p.userCoords[1], 'Punto de partida');
+    p.destMarker = L.marker([destLat, destLng], { icon: this._dotIcon(this.MAP.COLORS.dest, 14) })
+      .addTo(p.map).bindPopup(destName).openPopup();
+
+    this._passengerGetRoute(p.userCoords[0], p.userCoords[1], destLat, destLng)
+      .then(data => {
+        if (!data || !data.routes || !data.routes[0]) {
+          this._passengerShowRouteFallback(destLat, destLng);
+          return;
+        }
+        const r = data.routes[0];
+        const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
+        p.routeLine = this._drawRoutePolyline(p.map, coords);
+        p.map.fitBounds(p.routeLine.getBounds().pad(0.15));
+        this._passengerShowRouteInfo(r.distance, r.duration);
+      })
+      .catch(() => this._passengerShowRouteFallback(destLat, destLng));
+  },
+
+  _passengerClearRoute() {
+    const p = APP._pass;
+    if (p.map && p.routeLine) { p.map.removeLayer(p.routeLine); p.routeLine = null; }
+    if (p.map && p.destMarker) { p.map.removeLayer(p.destMarker); p.destMarker = null; }
+  },
+
+  _passengerShowRouteInfo(distM, durSec) {
+    document.getElementById('pass-dist-value').textContent = this._fmtDist(distM);
+    document.getElementById('pass-time-value').textContent = this._fmtTime(durSec);
+    document.getElementById('pass-fare-value').textContent = this._fmtFare(this._fare(distM));
+    document.getElementById('pass-route-info').classList.remove('hidden');
+  },
+
+  _passengerShowRouteFallback(destLat, destLng) {
+    const p = APP._pass;
+    if (!p.userCoords) return;
+    const distM = this._haversine(p.userCoords[0], p.userCoords[1], destLat, destLng);
+    this._passengerShowRouteInfo(distM, distM / 8.33);
+  },
+
+  _passengerCheckRideStatus() {
+    const p = APP._pass;
+    if (!p.rideId) return;
+    const ride = this.getRides().find(r => r.id === p.rideId);
+    if (!ride) return;
+
+    if (ride.status === 'accepted' && p.notifiedStatus !== 'accepted') {
+      p.notifiedStatus = 'accepted';
+      const driver = ride.driverName
+        ? {
+            name: ride.driverName,
+            car: ride.driverCar || { color: '', model: '', plate: '' },
+            rating: ride.driverRating || 5.0,
+            rides: ride.driverRides || 0
+          }
+        : this.getDriverByEmail(ride.driverEmail);
+      if (driver) this._passengerShowDriverFound(driver);
+    }
+
+    if (ride.status === 'arrived' && p.notifiedStatus !== 'arrived') {
+      p.notifiedStatus = 'arrived';
+      this._passengerShowDriverArrived();
+    }
+
+    if (ride.status === 'in_progress' && p.notifiedStatus !== 'in_progress') {
+      p.notifiedStatus = 'in_progress';
+      if (p.destCoords) {
+        this._passengerBeginTrip();
+      }
+    }
+
+    if (ride.status === 'completed' && p.notifiedStatus !== 'completed') {
+      p.notifiedStatus = 'completed';
+      this._passengerCompletedTrip();
+    }
+
+    if (ride.status === 'cancelled' && p.notifiedStatus !== 'cancelled') {
+      p.notifiedStatus = 'cancelled';
+      const byDriver = ride.cancelledBy === 'driver';
+      this._passengerShowCancelled(byDriver);
+    }
+  },
+
+  _passengerResetUI() {
+    const p = APP._pass;
+    p.trip.dist = 0;
+    p.trip.fare = null;
+    this._passengerClearRoute();
+    if (p.startMarker) { p.map.removeLayer(p.startMarker); p.startMarker = null; }
+    document.getElementById('pass-route-info').classList.add('hidden');
+    document.getElementById('pass-ride-form').classList.remove('hidden');
+    document.getElementById('pass-ride-status').classList.add('hidden');
+    document.getElementById('pass-ride-status').innerHTML = '';
+    document.getElementById('pass-dest-input').value = '';
+    p.destCoords = null;
+    p.destName = '';
+    p.rideId = null;
+    p.notifiedStatus = null;
+    this._remove(this.ACTIVE_RIDE_KEY);
+  },
+
+  _passengerShowSearching() {
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.classList.remove('hidden');
+    statusView.innerHTML = `
+      <div class="text-center py-6 animate-slide-up">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#eeefff] rounded-full mb-4 animate-search-pulse">
+          <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">radar</span>
+        </div>
+        <p class="text-base font-semibold text-[#191b23]">Buscando conductor</p>
+        <p class="text-sm text-[#434655] mt-1">Esperando a que un conductor acepte tu solicitud...</p>
+        <button id="pass-cancel-ride-btn" class="mt-5 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = this.UI.STATUS_SEARCHING;
+    this._attachPassengerCancelBtn();
+  },
+
+  _attachPassengerCancelBtn() {
+    const btn = document.getElementById('pass-cancel-ride-btn');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const p = APP._pass;
+      if (!p.rideId) return;
+      APP.cancelRide(p.rideId, 'passenger');
+      p.rideId = null;
+      p.notifiedStatus = 'cancelled';
+      APP._passengerShowCancelled(false);
+    });
+  },
+
+  _passengerShowDriverFound(driver) {
+    this.enviarMIT('DRIVER_FOUND');
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up">
+        <div class="flex items-center gap-3 p-3 bg-[#f0f7ff] rounded-xl">
+          <div class="w-12 h-12 rounded-full bg-[#004ac6] text-white flex items-center justify-center text-lg font-bold flex-shrink-0">
+            ${this._initials(driver.name)}
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-semibold text-[#191b23]">${driver.name}</p>
+            <p class="text-xs text-[#434655]">${driver.car.color} ${driver.car.model} · ${driver.car.plate}</p>
+            <div class="flex items-center gap-1 mt-0.5">
+              <span class="material-symbols-outlined text-[13px] text-[#f59e0b]" style="font-variation-settings:'FILL' 1;">star</span>
+              <span class="text-xs text-[#434655]">${driver.rating} · ${driver.rides} viajes</span>
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 text-center">
+          <p class="text-sm font-medium text-[#191b23]">Conductor asignado</p>
+          <p class="text-xs text-[#434655] mt-0.5">Se dirige a tu ubicación...</p>
+          <div class="mt-2 flex items-center justify-center gap-4 text-xs text-[#434655]">
+            <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">motorcycle</span> 2 min</span>
+            <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">location_on</span> 0.5 km</span>
+          </div>
+          <button id="pass-cancel-ride-btn" class="mt-4 h-10 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+            Cancelar Viaje
+          </button>
+        </div>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = this.UI.STATUS_DRIVER_FOUND;
+    this._attachPassengerCancelBtn();
+  },
+
+  _passengerShowDriverArrived() {
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up">
+        <div class="flex items-center gap-3 p-3 bg-[#e8f5e9] rounded-xl mb-3">
+          <span class="material-symbols-outlined text-[#2e7d32] text-[28px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+          <div>
+            <p class="text-sm font-semibold text-[#191b23]">Conductor llegó</p>
+            <p class="text-xs text-[#434655]">Ya está en tu ubicación</p>
+          </div>
+        </div>
+        <button id="pass-start-trip-btn" class="w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl shadow-[0_4px_12px_rgba(0,74,198,0.2)] hover:bg-[#2563eb] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+          <span class="material-symbols-outlined">play_arrow</span>
+          Iniciar Viaje
+        </button>
+        <button id="pass-cancel-ride-btn" class="mt-3 w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          Cancelar Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-text').textContent = this.UI.STATUS_DRIVER_ARRIVED;
+    this._attachPassengerCancelBtn();
+
+    document.getElementById('pass-start-trip-btn').addEventListener('click', () => {
+      const p = APP._pass;
+      p.notifiedStatus = 'in_progress';
+      APP.startTrip(APP._pass.rideId);
+      APP._passengerBeginTrip();
+    }, { once: true });
+  },
+
+  _passengerCompletedTrip() {
+    this.enviarMIT('RIDE_COMPLETED');
+    this._remove(this.ACTIVE_RIDE_KEY);
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#e8f5e9] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#2e7d32] text-[36px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
+        </div>
+        <p class="text-lg font-bold text-[#191b23]">Viaje completado</p>
+        <p class="text-sm text-[#434655] mt-1">Gracias por viajar con AtukyRide</p>
+        <button id="pass-new-ride-btn" class="mt-4 w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
+          Nuevo Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-bar').classList.add('hidden');
+    document.getElementById('pass-status-text').textContent = this.UI.STATUS_COMPLETED;
+    this._bindPassengerNewRide();
+  },
+
+  _passengerShowCancelled(byDriver) {
+    this.enviarMIT('RIDE_CANCELLED');
+    this._remove(this.ACTIVE_RIDE_KEY);
+    const statusView = document.getElementById('pass-ride-status');
+    statusView.innerHTML = `
+      <div class="animate-slide-up text-center">
+        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#ffdad6] rounded-full mb-3">
+          <span class="material-symbols-outlined text-[#ba1a1a] text-[36px]" style="font-variation-settings:'FILL' 1;">cancel</span>
+        </div>
+        <p class="text-lg font-bold text-[#191b23]">Viaje cancelado</p>
+        <p class="text-sm text-[#434655] mt-1">${byDriver ? 'El conductor canceló el viaje.' : 'Has cancelado el viaje.'}</p>
+        <button id="pass-new-ride-btn" class="mt-4 w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
+          Nuevo Viaje
+        </button>
+      </div>
+    `;
+    document.getElementById('pass-status-bar').classList.add('hidden');
+    document.getElementById('pass-status-text').textContent = this.UI.STATUS_CANCELLED;
+    this._bindPassengerNewRide();
+  }
+});
