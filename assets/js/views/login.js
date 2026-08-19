@@ -38,10 +38,16 @@ Object.assign(APP, {
     document.getElementById('login-error').classList.add('hidden');
 
     const session = this.getSession();
-    const target = session && (session.role === 'driver' ? 'driver' : 'passenger');
-    const html = target
-      ? `Ya has iniciado sesión. <a href="#" data-view="${target}" class="underline font-semibold">Ir a la app</a>`
-      : '';
-    this._updateSessionBanner('login', 'login-banner', html);
+    if (session) {
+      const target = session.role === 'driver' ? 'driver' : 'passenger';
+      this._updateSessionBanner('login', 'login-banner', 'Ya has iniciado sesión. Entrando a la aplicación...');
+      setTimeout(() => {
+        if (this.getSession() && this._currentView === 'login') {
+          this.mostrarVista(target);
+        }
+      }, 600);
+      return;
+    }
+    this._updateSessionBanner('login', 'login-banner', '');
   }
 });

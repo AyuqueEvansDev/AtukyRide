@@ -7,7 +7,7 @@ Object.assign(APP, {
     this._listenUsers();
     let hash = window.location.hash.replace('#', '') || 'landing';
     const session = this.getSession();
-    if (session && hash === 'landing') {
+    if (session && (hash === 'landing' || hash === 'login' || hash === 'register')) {
       hash = session.role === 'driver' ? 'driver' : 'passenger';
     }
     this.mostrarVista(hash);
