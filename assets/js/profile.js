@@ -53,7 +53,11 @@ Object.assign(APP, {
   },
 
   _processPhoto(dataUrl) {
-    if (!dataUrl || typeof dataUrl !== 'string') return;
+    /* Descarta datos inválidos o truncados para no romper el avatar. */
+    if (!dataUrl || typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(dataUrl) || dataUrl.length < 100) {
+      this.enviarMIT('PHOTO|INVALID');
+      return;
+    }
     const img = new Image();
     img.onload = () => {
       const MAX = 256;
@@ -87,6 +91,9 @@ Object.assign(APP, {
       this.saveUsers(users);
     }
     this._refreshAvatars();
+    /* Reintento por si un snapshot de Firestore llegó antes que la
+       subida de la foto y revirtió el avatar del encabezado. */
+    setTimeout(() => this._refreshAvatars(), 1500);
     const passOpen = document.getElementById('pass-profile-view') && !document.getElementById('pass-profile-view').classList.contains('hidden');
     const drvOpen = document.getElementById('drv-profile-view') && !document.getElementById('drv-profile-view').classList.contains('hidden');
     if (passOpen) this._openPassengerProfile();
@@ -109,7 +116,12 @@ Object.assign(APP, {
       try {
         const s = window.AppInventor.getWebViewString();
         if (s && s.indexOf('PHOTO|DATA|') === 0) {
-          const dataUrl = s.substring('PHOTO|DATA|'.length);
+          let dataUrl = s.substring('PHOTO|DATA|'.length);
+          /* Tolerante al formato devuelto por las extensiones de App Inventor:
+             acepta dataURL completo, "base64,..." o base64 puro. */
+          if (!/^data:/i.test(dataUrl)) {
+            dataUrl = 'data:image/jpeg;base64,' + dataUrl.replace(/^base64,/i, '').trim();
+          }
           window.AppInventor.setWebViewString('PHOTO|DONE');
           this._processPhoto(dataUrl);
         }

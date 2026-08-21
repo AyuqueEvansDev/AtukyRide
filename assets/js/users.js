@@ -40,7 +40,14 @@ Object.assign(APP, {
     this._usersDb().onSnapshot(
       snap => {
         const remote = [];
-        snap.forEach(doc => { remote.push(doc.data()); });
+        snap.forEach(doc => {
+          const d = doc.data();
+          /* Conserva la foto local si la copia remota aún no la tiene
+             (evita que el snapshot revierta el avatar recién guardado). */
+          const prev = (this._usersCache || []).find(u => u.uid === d.uid || (u.email && u.email === d.email));
+          if (prev && prev.photo && !d.photo) d.photo = prev.photo;
+          remote.push(d);
+        });
         this._usersCache = remote;
         this._set(this.STORAGE_KEY, remote);
         this._onUsersChanged();
