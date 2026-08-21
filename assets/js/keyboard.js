@@ -86,13 +86,28 @@
 
   /* ── Capa 3b: trasladar la vista activa (layouts fijos) ───────── */
 
+  /* Contenedor a trasladar: si el campo está dentro de un panel anclado
+     al fondo (tarjeta "¿A dónde vamos?", panel del conductor), se mueve
+     el panel completo para que quede íntegramente sobre el teclado.
+     En cualquier otro caso, se traslada la vista activa. */
+  function pickTranslateTarget() {
+    var el = activeEl;
+    if (el && el.closest) {
+      var panel = el.closest(".map-ui, .driver-panel");
+      if (panel) return panel;
+      var view = el.closest(".view");
+      if (view) return view;
+    }
+    return document.body;
+  }
+
   function translateView(totalDelta) {
-    var view = activeEl && activeEl.closest ? activeEl.closest(".view") : null;
-    if (!view) view = document.body;
-    if (translateTarget && translateTarget !== view) resetTranslate();
-    translateTarget = view;
+    var target = pickTranslateTarget();
+    if (translateTarget && translateTarget !== target) resetTranslate();
+    translateTarget = target;
     appliedTranslate = Math.max(0, Math.round(totalDelta));
-    view.style.transform = "translateY(-" + appliedTranslate + "px)";
+    target.style.transition = "transform 0.2s ease-out";
+    target.style.transform = "translateY(-" + appliedTranslate + "px)";
   }
 
   function resetTranslate() {
