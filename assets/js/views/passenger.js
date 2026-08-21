@@ -120,6 +120,12 @@ Object.assign(APP, {
       return;
     }
 
+    const mapEl = document.getElementById('map-passenger');
+    if (mapEl) {
+      mapEl.style.height = '100%';
+      mapEl.style.width = '100%';
+    }
+
     p.map = this._createMap('map-passenger', [lat, lng], w < 640 ? 16 : 17);
     p.map.on('click', e => {
       if (p.rideId) return;

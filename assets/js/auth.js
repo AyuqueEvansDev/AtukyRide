@@ -158,7 +158,23 @@ Object.assign(APP, {
         this._upsertUser(user);
       }
     }
-    return user || null;
+    /* Respaldo anti-bloqueo: si hay sesión válida pero el perfil todavía
+       no está disponible (Firebase restaurando la sesión de forma asíncrona,
+       Firestore sincronizando o almacenamiento no persistente), se reconstruye
+       un usuario mínimo desde la sesión para que la navegación continúe
+       en lugar de rebotar infinitamente a la pantalla de login. */
+    if (!user) {
+      user = {
+        uid: session.uid || null,
+        name: String(session.email || '').split('@')[0] || 'Usuario',
+        email: session.email,
+        phone: '',
+        role: session.role || 'user',
+        created: session.timestamp || Date.now()
+      };
+      this._upsertUser(user);
+    }
+    return user;
   },
 
   requireAuth() {
@@ -174,10 +190,10 @@ Object.assign(APP, {
     const user = this.requireAuth();
     if (!user) return null;
     if (user.role !== role) {
-      const target = user.role === 'driver' ? 'conductor.html' : 'principal.html';
-      if (!window.location.pathname.endsWith(target)) {
-        this.navegar(target, null);
-      }
+      /* Redirección por rol usando vistas de la SPA (no URLs): evita el
+         early-return silencioso cuando la vista destino ya está activa. */
+      const view = user.role === 'driver' ? 'driver' : 'passenger';
+      if (this._currentView !== view) this.mostrarVista(view);
       return null;
     }
     return user;

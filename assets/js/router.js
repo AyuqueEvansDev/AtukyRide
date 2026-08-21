@@ -14,13 +14,29 @@ Object.assign(APP, {
     }
 
     if (!this._viewReady[nombre]) {
-      this._viewReady[nombre] = true;
       const setup = this['_setup' + this._viewCaps(nombre) + 'View'];
-      if (setup) setup.call(this);
+      if (setup) {
+        try {
+          setup.call(this);
+          this._viewReady[nombre] = true;
+        } catch (err) {
+          /* Si el setup falla, NO marcar la vista como lista para que
+             se reintente en la próxima activación. */
+          console.error('Error al preparar la vista "' + nombre + '":', err);
+        }
+      } else {
+        this._viewReady[nombre] = true;
+      }
     }
 
     const activate = this['_activate' + this._viewCaps(nombre) + 'View'];
-    if (activate) activate.call(this);
+    if (activate) {
+      try {
+        activate.call(this);
+      } catch (err) {
+        console.error('Error al activar la vista "' + nombre + '":', err);
+      }
+    }
 
     this.enviarMIT('VIEW|' + nombre.toUpperCase());
     window.location.hash = nombre;

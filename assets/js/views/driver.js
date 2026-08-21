@@ -239,6 +239,12 @@ Object.assign(APP, {
     const driver = this.getCurrentUser();
     if (!driver) return;
 
+    const mapEl = document.getElementById('map-driver');
+    if (mapEl) {
+      mapEl.style.height = '100%';
+      mapEl.style.width = '100%';
+    }
+
     d.map = this._createMap('map-driver', [lat, lng], w < 640 ? 15 : 16);
     d.marker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 16) })
       .addTo(d.map).bindPopup('Tu ubicación').openPopup();

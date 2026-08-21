@@ -1,6 +1,6 @@
 *, *::before, *::after { box-sizing: border-box; }
 
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; height: 100vh; }
 
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -61,8 +61,10 @@ body {
 
 /* ─── Vistas SPA ─── */
 
-.view { display: block; }
+.view { display: block; position: relative; }
 .view.hidden { display: none; }
+
+#view-driver, #view-passenger { height: 100vh; }
 
 /* ─── Mapa ─── */
 
