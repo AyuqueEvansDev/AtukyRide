@@ -101,19 +101,12 @@ Object.assign(APP, {
 
       this._setButtonLoading(btn, true);
 
-      const result = await APP.register(name, email, phonePe, password, 'driver');
+      const result = await APP.register(name, email, phonePe, password, 'driver', { model: carModel, color: carColor, plate: carPlate });
       if (!result.success) {
         this._setButtonLoading(btn, false);
         errorEl.textContent = result.error;
         errorEl.classList.remove('hidden');
         return;
-      }
-
-      const users = APP.getUsers();
-      const driverUser = users.find(u => u.email === email);
-      if (driverUser) {
-        driverUser.car = { model: carModel, color: carColor, plate: carPlate };
-        APP.saveUsers(users);
       }
 
       APP.mostrarVista('driver');
@@ -179,7 +172,15 @@ Object.assign(APP, {
     this._driverUpdateAvailUI();
 
     this._driverInitMap();
-    this._driverLoadRequests();
+
+    const active = this.getActiveRideForDriver(user.email);
+    if (active) {
+      d.activeRideId = active.id;
+      this._driverCheckActiveRide(active.id);
+    } else {
+      d.activeRideId = null;
+      this._driverLoadRequests();
+    }
   },
 
   _setDriverBadge(state) {
@@ -245,8 +246,8 @@ Object.assign(APP, {
       mapEl.style.width = '100%';
     }
 
-    d.map = this._createMap('map-driver', [lat, lng], w < 640 ? 15 : 16);
-    d.marker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 16) })
+    d.map = this._createMap('map-driver', [lat, lng], w < 640 ? 17 : 18);
+    d.marker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 22) })
       .addTo(d.map).bindPopup('Tu ubicación').openPopup();
     this.updateDriverLocation(driver.email, lat, lng);
     document.getElementById('drv-status-bar').classList.remove('hidden');
@@ -333,7 +334,7 @@ Object.assign(APP, {
     if (d.pickupMarker) d.map.removeLayer(d.pickupMarker);
 
     if (ride.fromLat && ride.fromLng) {
-      d.pickupMarker = L.marker([ride.fromLat, ride.fromLng], { icon: this._dotIcon(this.MAP.COLORS.dest, 14) }).addTo(d.map)
+      d.pickupMarker = L.marker([ride.fromLat, ride.fromLng], { icon: this._dotIcon(this.MAP.COLORS.dest, 20) }).addTo(d.map)
         .bindPopup(`<b>${userName}</b><br/>Punto de recogida`);
       if (d.marker) {
         const group = L.featureGroup([d.marker, d.pickupMarker]);
@@ -440,10 +441,16 @@ Object.assign(APP, {
     const btn = document.getElementById('drv-cancel-ride-btn');
     if (!btn) return;
     btn.addEventListener('click', () => {
-      const d = APP._drv;
-      APP.cancelRide(rideId, 'driver');
-      d.activeRideId = null;
-      APP._driverShowCancelledView(true);
+      APP._showConfirm(
+        '¿Estás seguro de que deseas cancelar el viaje? El usuario será notificado y el viaje finalizará.',
+        () => {
+          const d = APP._drv;
+          APP.cancelRide(rideId, 'driver');
+          d.activeRideId = null;
+          APP._driverShowCancelledView(true);
+        },
+        { title: 'Cancelar viaje' }
+      );
     });
   },
 
@@ -502,7 +509,7 @@ Object.assign(APP, {
     if (d.pickupMarker) { d.map.removeLayer(d.pickupMarker); d.pickupMarker = null; }
     if (d.routeLine) { d.map.removeLayer(d.routeLine); d.routeLine = null; }
     const c = d.marker.getLatLng();
-    d.map.setView([c.lat, c.lng], 13);
+    d.map.setView([c.lat, c.lng], 16);
     this._driverUpdateAvailUI();
     this._driverLoadRequests();
   }

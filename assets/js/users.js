@@ -41,11 +41,24 @@ Object.assign(APP, {
       snap => {
         const remote = [];
         snap.forEach(doc => {
-          const d = doc.data();
-          /* Conserva la foto local si la copia remota aún no la tiene
-             (evita que el snapshot revierta el avatar recién guardado). */
+          let d = doc.data();
+          /* Conserva los datos locales (foto, teléfono y vehículo) si la
+             copia remota aún no los tiene, para que el snapshot de Firestore
+             no sobrescriba la información registrada por el conductor. */
           const prev = (this._usersCache || []).find(u => u.uid === d.uid || (u.email && u.email === d.email));
-          if (prev && prev.photo && !d.photo) d.photo = prev.photo;
+          if (prev) {
+            d = Object.assign({}, d);
+            if (!d.phone && prev.phone) d.phone = prev.phone;
+            if (prev.photo && !d.photo) d.photo = prev.photo;
+            if (prev.car) {
+              const rc = d.car || {};
+              d.car = {
+                model: rc.model || prev.car.model || '',
+                color: rc.color || prev.car.color || '',
+                plate: rc.plate || prev.car.plate || ''
+              };
+            }
+          }
           remote.push(d);
         });
         this._usersCache = remote;

@@ -36,5 +36,22 @@ Object.assign(APP, {
         delete btn.dataset.originalHtml;
       }
     }
+  },
+
+  _showConfirm(message, onConfirm, opts) {
+    const modal = document.getElementById('confirm-modal');
+    if (!modal) { onConfirm(); return; }
+    document.getElementById('confirm-message').textContent = message;
+    document.getElementById('confirm-title').textContent = (opts && opts.title) ? opts.title : '¿Cancelar viaje?';
+    const okBtn = document.getElementById('confirm-ok-btn');
+    const cancelBtn = document.getElementById('confirm-cancel-btn');
+    okBtn.onclick = () => { this._hideConfirm(); onConfirm(); };
+    cancelBtn.onclick = () => { this._hideConfirm(); };
+    modal.classList.remove('hidden');
+  },
+
+  _hideConfirm() {
+    const modal = document.getElementById('confirm-modal');
+    if (modal) modal.classList.add('hidden');
   }
 });

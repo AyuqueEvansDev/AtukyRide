@@ -29,6 +29,14 @@ Object.assign(APP, {
     }
   },
 
+  /* Contexto de búsqueda de lugares: prioriza Puquio, Lucanas, Ayacucho, Perú.
+     viewbox = minlon,maxlat,maxlon,minlat (área de ~80 km alrededor de Puquio). */
+  PLACES: {
+    COUNTRY: 'pe',
+    VIEWBOX: '-74.50,-14.30,-73.80,-15.10',
+    FOCUS: 'Puquio, Lucanas, Ayacucho, Perú'
+  },
+
   UI: {
     TEXT_MAP_HINT: 'Toca el mapa para elegir tu destino',
     TEXT_DRIVER_WAITING: 'Esperando solicitudes...',

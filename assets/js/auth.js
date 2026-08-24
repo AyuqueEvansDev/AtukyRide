@@ -59,7 +59,7 @@ Object.assign(APP, {
     }
   },
 
-  async register(name, email, phone, password, role) {
+  async register(name, email, phone, password, role, car) {
     try {
       const cred = await firebase.auth().createUserWithEmailAndPassword(email, password);
       const uid = cred.user.uid;
@@ -69,7 +69,9 @@ Object.assign(APP, {
       };
       if (role === 'driver') {
         user.available = true;
-        user.car = { model: '', color: '', plate: '' };
+        user.car = (car && (car.model || car.color || car.plate))
+          ? { model: car.model || '', color: car.color || '', plate: car.plate || '' }
+          : { model: '', color: '', plate: '' };
         user.rating = 5.0;
         user.rides = 0;
         user.location = null;

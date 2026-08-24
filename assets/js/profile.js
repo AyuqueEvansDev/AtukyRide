@@ -190,10 +190,66 @@ Object.assign(APP, {
         ${this._profileField('pin', 'Placa', car.plate)}
         ${this._profileField('route', 'Viajes completados', user.rides != null ? user.rides : 0)}
         ${this._profileField('calendar_month', 'Miembro desde', this._fmtDate(user.created))}
-      </div>`;
+      </div>
+      <button id="drv-edit-profile-btn" class="mt-4 w-full h-11 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
+        Editar información
+      </button>`;
     const btn = document.getElementById('drv-change-photo-btn');
     if (btn) btn.addEventListener('click', () => this._choosePhoto());
+    document.getElementById('drv-edit-profile-btn').addEventListener('click', () => this._editDriverProfile(), { once: true });
     document.getElementById('drv-profile-view').classList.remove('hidden');
+  },
+
+  _editDriverProfile() {
+    const user = this.getCurrentUser();
+    if (!user) return;
+    const car = user.car || {};
+    document.getElementById('drv-profile-content').innerHTML = `
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs font-medium text-[#434655] ml-1 block mb-1">Teléfono</label>
+          <input id="drv-edit-phone" class="w-full h-12 px-4 bg-[#ededf9] rounded-xl border-none text-[#191b23] focus:ring-2 focus:ring-[#004ac6] outline-none" type="tel" value="${user.phone || ''}"/>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-[#434655] ml-1 block mb-1">Modelo del vehículo</label>
+          <input id="drv-edit-model" class="w-full h-12 px-4 bg-[#ededf9] rounded-xl border-none text-[#191b23] focus:ring-2 focus:ring-[#004ac6] outline-none" type="text" value="${car.model || ''}"/>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-[#434655] ml-1 block mb-1">Color del vehículo</label>
+          <input id="drv-edit-color" class="w-full h-12 px-4 bg-[#ededf9] rounded-xl border-none text-[#191b23] focus:ring-2 focus:ring-[#004ac6] outline-none" type="text" value="${car.color || ''}"/>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-[#434655] ml-1 block mb-1">Placa</label>
+          <input id="drv-edit-plate" class="w-full h-12 px-4 bg-[#ededf9] rounded-xl border-none text-[#191b23] focus:ring-2 focus:ring-[#004ac6] outline-none" type="text" value="${car.plate || ''}"/>
+        </div>
+      </div>
+      <div class="flex gap-3 mt-4">
+        <button id="drv-edit-cancel" class="flex-1 h-11 bg-[#ededf9] text-[#191b23] text-sm font-semibold rounded-xl hover:bg-[#e7e7f3] transition-all cursor-pointer">Cancelar</button>
+        <button id="drv-edit-save" class="flex-1 h-11 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] transition-all cursor-pointer">Guardar</button>
+      </div>`;
+    document.getElementById('drv-edit-cancel').addEventListener('click', () => this._openDriverProfile(), { once: true });
+    document.getElementById('drv-edit-save').addEventListener('click', () => this._saveDriverProfile(), { once: true });
+  },
+
+  _saveDriverProfile() {
+    const user = this.getCurrentUser();
+    if (!user) return;
+    const phone = (document.getElementById('drv-edit-phone').value || '').trim();
+    const model = (document.getElementById('drv-edit-model').value || '').trim();
+    const color = (document.getElementById('drv-edit-color').value || '').trim();
+    const plate = (document.getElementById('drv-edit-plate').value || '').trim();
+    const users = this.getUsers();
+    const u = users.find(x => x.email === user.email);
+    if (u) {
+      if (phone) u.phone = phone;
+      u.car = {
+        model: model || (u.car ? u.car.model : ''),
+        color: color || (u.car ? u.car.color : ''),
+        plate: plate || (u.car ? u.car.plate : '')
+      };
+      this.saveUsers(users);
+    }
+    this._openDriverProfile();
   },
 
   _closeDriverProfile() {

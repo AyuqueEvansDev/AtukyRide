@@ -167,7 +167,24 @@ const APP = {
     this._usersDb().onSnapshot(
       snap => {
         const remote = [];
-        snap.forEach(doc => { remote.push(doc.data()); });
+        snap.forEach(doc => {
+          let d = doc.data();
+          const prev = (this._usersCache || []).find(u => u.uid === d.uid || (u.email && u.email === d.email));
+          if (prev) {
+            d = Object.assign({}, d);
+            if (!d.phone && prev.phone) d.phone = prev.phone;
+            if (prev.photo && !d.photo) d.photo = prev.photo;
+            if (prev.car) {
+              const rc = d.car || {};
+              d.car = {
+                model: rc.model || prev.car.model || '',
+                color: rc.color || prev.car.color || '',
+                plate: rc.plate || prev.car.plate || ''
+              };
+            }
+          }
+          remote.push(d);
+        });
         this._usersCache = remote;
         this._set(this.STORAGE_KEY, remote);
         this._onUsersChanged();
@@ -257,7 +274,7 @@ const APP = {
     return map[err && err.code] || (err && err.message ? err.message : 'Ocurrió un error inesperado.');
   },
 
-  async register(name, email, phone, password, role) {
+  async register(name, email, phone, password, role, car) {
     try {
       const cred = await firebase.auth().createUserWithEmailAndPassword(email, password);
       const uid = cred.user.uid;
@@ -267,7 +284,9 @@ const APP = {
       };
       if (role === 'driver') {
         user.available = true;
-        user.car = { model: '', color: '', plate: '' };
+        user.car = (car && (car.model || car.color || car.plate))
+          ? { model: car.model || '', color: car.color || '', plate: car.plate || '' }
+          : { model: '', color: '', plate: '' };
         user.rating = 5.0;
         user.rides = 0;
         user.location = null;
@@ -443,27 +462,71 @@ const APP = {
 
   _onRidesChanged() {
     const view = this._currentView;
+    const user = this.getCurrentUser();
     if (view === 'driver') {
       const d = APP._drv;
       if (!d) return;
-      if (d.activeRideId) {
-        this._driverCheckActiveRide(d.activeRideId);
+      const prevId = d.activeRideId;
+      if (user) {
+        const active = this.getActiveRideForDriver(user.email);
+        d.activeRideId = active ? active.id : null;
+      }
+      const ride = d.activeRideId
+        ? this.getRides().find(r => r.id === d.activeRideId)
+        : (prevId ? this.getRides().find(r => r.id === prevId) : null);
+      if (ride) {
+        this._driverCheckActiveRide(ride.id);
       } else if (d.available) {
         this._driverLoadRequests();
       }
     } else if (view === 'passenger') {
       const p = APP._pass;
-      if (p && p.rideId) {
-        this._passengerCheckRideStatus();
+      if (!p) return;
+      const prevId = p.rideId;
+      if (user) {
+        const active = this.getActiveRideForUser(user.email);
+        p.rideId = active ? active.id : null;
+      }
+      const ride = p.rideId
+        ? this.getRides().find(r => r.id === p.rideId)
+        : (prevId ? this.getRides().find(r => r.id === prevId) : null);
+      if (ride) {
+        this._passengerCheckRideStatus(ride);
+      } else if (prevId) {
+        this._passengerResetUI();
       }
     }
+  },
+
+  getActiveRideForUser(email) {
+    if (!email) return null;
+    const rides = this.getRides().filter(r =>
+      r && r.userEmail === email &&
+      ['searching', 'accepted', 'arrived', 'in_progress'].includes(r.status)
+    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return rides[0] || null;
+  },
+
+  getActiveRideForDriver(email) {
+    if (!email) return null;
+    const rides = this.getRides().filter(r =>
+      r && r.driverEmail === email &&
+      ['accepted', 'arrived', 'in_progress'].includes(r.status)
+    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return rides[0] || null;
   },
 
   _driverCheckActiveRide(rideId) {
     const d = APP._drv;
     const ride = this.getRides().find(r => r.id === rideId);
     if (!ride) return;
-    if (ride.status === 'in_progress') {
+    if (ride.status === 'accepted') {
+      this._driverShowActiveRide(ride);
+    } else if (ride.status === 'arrived') {
+      const userName = ride.userName || 'Usuario';
+      const initials = userName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+      this._driverShowArrivedView(ride, userName, initials);
+    } else if (ride.status === 'in_progress') {
       const userName = ride.userName || 'Usuario';
       const initials = userName.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
       this._driverShowTripInProgress(ride, userName, initials);
@@ -819,6 +882,8 @@ const APP = {
       APP._passengerSearchPlace(q);
     });
 
+    APP._setupPassengerAutocomplete();
+
     document.getElementById('pass-request-btn').addEventListener('click', () => APP._passengerRequestRide());
 
     document.getElementById('pass-btn-home').addEventListener('click', () => {
@@ -850,7 +915,7 @@ const APP = {
     const w = window.innerWidth;
 
     if (p.map) {
-      p.map.setView([lat, lng], w < 640 ? 13 : w < 1024 ? 14 : 15);
+      p.map.setView([lat, lng], w < 640 ? 17 : 18);
       if (p.userMarker) p.userMarker.setLatLng([lat, lng]);
       setTimeout(() => p.map.invalidateSize(), 50);
       return;
@@ -858,15 +923,15 @@ const APP = {
 
     p.map = L.map('map-passenger', {
       center: [lat, lng],
-      zoom: w < 640 ? 13 : w < 1024 ? 14 : 15,
+      zoom: w < 640 ? 17 : 18,
       zoomControl: w >= 768,
       attributionControl: false
     });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(p.map);
 
     const icon = L.divIcon({
-      html: '<div style="background:#004ac6;width:16px;height:16px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
-      iconSize: [16, 16], iconAnchor: [8, 8], className: ''
+      html: '<div style="background:#004ac6;width:22px;height:22px;border:4px solid white;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,0.35)"></div>',
+      iconSize: [22, 22], iconAnchor: [11, 11], className: ''
     });
     p.userMarker = L.marker([lat, lng], { icon }).addTo(p.map).bindPopup('Estás aquí').openPopup();
     p.userCoords = [lat, lng];
@@ -878,28 +943,26 @@ const APP = {
 
   _getLocation(onSuccess) {
     if (!navigator.geolocation) {
-      this._showGpsOverlay('Tu dispositivo o navegador no soporta geolocalización. Usa un dispositivo con GPS activado.');
+      this._markLocationLost();
       return;
     }
 
     const ACCEPT = 40;
     let best = null;
-    let watchId = null;
     let settled = false;
 
     const finish = (lat, lng, accuracy) => {
-      if (settled) return;
+      this._markLocationFound();
+      if (settled) { this._refreshMapVisibility(); return; }
       settled = true;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      this._hideGpsOverlay();
       if (onSuccess) onSuccess(lat, lng, accuracy);
     };
 
     const fail = () => {
       if (settled) return;
       settled = true;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      this._showGpsOverlay('No pudimos obtener tu ubicación. Activa el GPS y los permisos de ubicación, luego presiona Reintentar.');
+      this._locAvailable = false;
+      this._refreshMapVisibility();
     };
 
     const onRead = pos => {
@@ -913,18 +976,10 @@ const APP = {
     };
 
     const onErr = err => {
-      let msg = 'No pudimos obtener tu ubicación. Activa el GPS y los permisos de ubicación, luego presiona Reintentar.';
-      if (err && err.code === err.PERMISSION_DENIED) {
-        msg = 'Permiso de ubicación denegado. Habilita el permiso de ubicación para este sitio y presiona Reintentar.';
-      } else if (err && err.code === err.POSITION_UNAVAILABLE) {
-        msg = 'No hay señal de GPS disponible. Activa el GPS y presiona Reintentar.';
-      } else if (err && err.code === err.TIMEOUT) {
-        msg = 'Se agotó el tiempo esperando la señal GPS. Activa el GPS y presiona Reintentar.';
-      }
-      if (best) {
-        finish(best.lat, best.lng, best.accuracy);
-      } else {
-        this._showGpsOverlay(msg);
+      if (best) { finish(best.lat, best.lng, best.accuracy); return; }
+      if (err && err.code === err.POSITION_UNAVAILABLE) {
+        this._locAvailable = false;
+        this._refreshMapVisibility();
       }
     };
 
@@ -932,7 +987,7 @@ const APP = {
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
 
     if (typeof navigator.geolocation.watchPosition === 'function') {
-      watchId = navigator.geolocation.watchPosition(onRead, () => {},
+      navigator.geolocation.watchPosition(onRead, () => {},
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
     }
 
@@ -944,34 +999,58 @@ const APP = {
         fail();
       }
     }, 20000);
+
+    this._refreshMapVisibility();
   },
 
   _showGpsOverlay(msg) {
     const overlay = document.getElementById('gps-overlay');
     if (!overlay) return;
-    const msgEl = document.getElementById('gps-overlay-msg');
-    if (msgEl && msg) msgEl.textContent = msg;
-    overlay.classList.remove('hidden');
-
-    if (!this._gpsRetryAttached) {
-      this._gpsRetryAttached = true;
-      document.getElementById('gps-retry-btn').addEventListener('click', () => {
-        this._hideGpsOverlay();
-        const view = this._currentView;
-        if (view === 'driver') {
-          this._driverInitMap();
-        } else if (view === 'passenger') {
-          this._passengerGetLocation();
-        } else {
-          this._hideGpsOverlay();
-        }
-      });
-    }
+    this._startGpsRetry && this._startGpsRetry();
   },
 
   _hideGpsOverlay() {
     const overlay = document.getElementById('gps-overlay');
     if (overlay) overlay.classList.add('hidden');
+  },
+
+  _markLocationFound() {
+    if (this._locLostTimer) { clearTimeout(this._locLostTimer); this._locLostTimer = null; }
+    this._locAvailable = true;
+    this._refreshMapVisibility();
+  },
+
+  _markLocationLost() {
+    if (this._locLostTimer) return;
+    this._locLostTimer = setTimeout(() => {
+      this._locLostTimer = null;
+      this._locAvailable = false;
+      this._refreshMapVisibility();
+    }, 4000);
+  },
+
+  _refreshMapVisibility() {
+    const view = this._currentView;
+    const available = !!this._locAvailable;
+    if (view === 'passenger') {
+      const el = document.getElementById('map-passenger');
+      if (!el) return;
+      if (available) {
+        el.style.display = '';
+        if (APP._pass && APP._pass.map) setTimeout(() => APP._pass.map.invalidateSize(), 80);
+      } else {
+        el.style.display = 'none';
+      }
+    } else if (view === 'driver') {
+      const el = document.getElementById('map-driver');
+      if (!el) return;
+      if (available) {
+        el.style.display = '';
+        if (APP._drv && APP._drv.map) setTimeout(() => APP._drv.map.invalidateSize(), 80);
+      } else {
+        el.style.display = 'none';
+      }
+    }
   },
 
   _passengerGetLocation() {
@@ -984,13 +1063,89 @@ const APP = {
   },
 
   _passengerSearchPlace(q) {
-    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=5`)
+    this._searchPlaces(q, 5).then(results => {
+      if (!results || results.length === 0) { alert('No se encontró el lugar.'); return; }
+      const p = results[0];
+      this._passengerShowRoute(parseFloat(p.lat), parseFloat(p.lon), p.display_name);
+    }).catch(() => alert('No se pudo buscar el lugar. Revisa tu conexión.'));
+  },
+
+  _haversine(aLat, aLng, bLat, bLng) {
+    const R = 6371;
+    const dLat = (bLat - aLat) * Math.PI / 180;
+    const dLng = (bLng - aLng) * Math.PI / 180;
+    const s = Math.sin(dLat / 2) ** 2 +
+      Math.cos(aLat * Math.PI / 180) * Math.cos(bLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  },
+
+  _searchPlaces(q, limit) {
+    const query = encodeURIComponent(q);
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}` +
+      `&countrycodes=pe&limit=${limit || 8}&viewbox=-74.50,-14.30,-73.80,-15.10`;
+    return fetch(url)
       .then(r => r.json())
-      .then(results => {
-        if (!results || results.length === 0) { alert('No se encontró el lugar.'); return; }
-        const p = results[0];
-        this._passengerShowRoute(parseFloat(p.lat), parseFloat(p.lon), p.display_name);
+      .then(data => this._prioritizePuquio(data || [], q))
+      .catch(() => []);
+  },
+
+  _prioritizePuquio(results, q) {
+    if (!Array.isArray(results) || !results.length) return results;
+    const p = APP._pass;
+    const hasUser = !!(p && p.userCoords);
+    const score = r => {
+      const n = (r.display_name || '').toLowerCase();
+      let s = 0;
+      if (n.includes('puquio')) s += 100;
+      if (n.includes('lucanas')) s += 40;
+      if (n.includes('ayacucho')) s += 20;
+      if (n.includes('peru')) s += 5;
+      return s;
+    };
+    const inPuquio = results.filter(r => score(r) >= 100);
+    const others = results.filter(r => score(r) < 100);
+    if (hasUser) {
+      const d = r => this._haversine(p.userCoords[0], p.userCoords[1], parseFloat(r.lat), parseFloat(r.lon));
+      inPuquio.sort((a, b) => d(a) - d(b));
+      others.sort((a, b) => d(a) - d(b));
+    } else {
+      inPuquio.sort((a, b) => score(b) - score(a));
+      others.sort((a, b) => score(b) - score(a));
+    }
+    return inPuquio.concat(others);
+  },
+
+  _setupPassengerAutocomplete() {
+    const input = document.getElementById('pass-dest-input');
+    const box = document.getElementById('pass-autocomplete');
+    if (!input || !box) return;
+    let t = null;
+    const render = items => {
+      if (!items || !items.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+      box.innerHTML = items.map(r => `
+        <button type="button" class="w-full text-left px-3 py-2.5 text-sm text-[#191b23] hover:bg-[#f3f3fe] border-b border-[#c3c6d7]/40 last:border-0 flex items-start gap-2">
+          <span class="material-symbols-outlined text-[18px] text-[#004ac6] mt-0.5">place</span>
+          <span class="truncate">${r.display_name}</span>
+        </button>`).join('');
+      box.querySelectorAll('button').forEach((btn, i) => {
+        btn.addEventListener('click', () => {
+          box.classList.add('hidden');
+          box.innerHTML = '';
+          input.value = items[i].display_name;
+          this._passengerSearchPlace(items[i].display_name);
+        });
       });
+      box.classList.remove('hidden');
+    };
+    input.addEventListener('input', () => {
+      const q = input.value.trim();
+      clearTimeout(t);
+      if (q.length < 3) { box.classList.add('hidden'); return; }
+      t = setTimeout(() => { this._searchPlaces(q, 6).then(render); }, 350);
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#pass-autocomplete') && e.target !== input) box.classList.add('hidden');
+    });
   },
 
   _passengerGetRoute(fLat, fLng, tLat, tLng) {
@@ -1044,11 +1199,35 @@ const APP = {
     p.notifiedStatus = null;
   },
 
-  _passengerCheckRideStatus() {
+  _passengerCheckRideStatus(ride) {
     const p = APP._pass;
-    if (!p.rideId) return;
-    const ride = this.getRides().find(r => r.id === p.rideId);
+    if (!ride) {
+      if (!p.rideId) return;
+      ride = this.getRides().find(r => r.id === p.rideId);
+    }
     if (!ride) return;
+
+    if (ride.status === 'searching' && p.notifiedStatus !== 'searching') {
+      p.notifiedStatus = 'searching';
+      const statusView = document.getElementById('pass-ride-status');
+      document.getElementById('pass-ride-form').classList.add('hidden');
+      statusView.classList.remove('hidden');
+      statusView.innerHTML = `
+        <div class="text-center py-6 animate-slide-up">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-[#eeefff] rounded-full mb-4 animate-search-pulse">
+            <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">radar</span>
+          </div>
+          <p class="text-base font-semibold text-[#191b23]">Buscando conductor</p>
+          <p class="text-sm text-[#434655] mt-1">Esperando a que un conductor acepte tu solicitud...</p>
+          <button id="pass-cancel-ride-btn" class="mt-5 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+            Cancelar Viaje
+          </button>
+        </div>
+      `;
+      document.getElementById('pass-status-text').textContent = 'Buscando conductor...';
+      this._attachPassengerCancelBtn();
+      return;
+    }
 
     if (ride.status === 'accepted' && p.notifiedStatus !== 'accepted') {
       p.notifiedStatus = 'accepted';
@@ -1066,6 +1245,15 @@ const APP = {
     if (ride.status === 'arrived' && p.notifiedStatus !== 'arrived') {
       p.notifiedStatus = 'arrived';
       this._passengerShowDriverArrived();
+    }
+
+    if (ride.status === 'in_progress') {
+      p.destCoords = [ride.toLat, ride.toLng];
+      p.destName = ride.toName || 'Destino';
+      if (p.notifiedStatus !== 'in_progress') {
+        p.notifiedStatus = 'in_progress';
+        this._passengerCurrentTrip();
+      }
     }
 
     if (ride.status === 'completed' && p.notifiedStatus !== 'completed') {
@@ -1117,11 +1305,35 @@ const APP = {
     btn.addEventListener('click', () => {
       const p = APP._pass;
       if (!p.rideId) return;
-      APP.cancelRide(p.rideId, 'passenger');
-      p.rideId = null;
-      p.notifiedStatus = 'cancelled';
-      APP._passengerShowCancelled(false);
+      const rideId = p.rideId;
+      APP._showConfirm(
+        '¿Estás seguro de que deseas cancelar el viaje? El conductor será notificado y el viaje finalizará.',
+        () => {
+          APP.cancelRide(rideId, 'passenger');
+          p.rideId = null;
+          p.notifiedStatus = 'cancelled';
+          APP._passengerShowCancelled(false);
+        },
+        { title: 'Cancelar viaje' }
+      );
     });
+  },
+
+  _showConfirm(message, onConfirm, opts) {
+    const modal = document.getElementById('confirm-modal');
+    if (!modal) { onConfirm(); return; }
+    document.getElementById('confirm-message').textContent = message;
+    document.getElementById('confirm-title').textContent = (opts && opts.title) ? opts.title : '¿Cancelar viaje?';
+    const okBtn = document.getElementById('confirm-ok-btn');
+    const cancelBtn = document.getElementById('confirm-cancel-btn');
+    okBtn.onclick = () => { APP._hideConfirm(); onConfirm(); };
+    cancelBtn.onclick = () => { APP._hideConfirm(); };
+    modal.classList.remove('hidden');
+  },
+
+  _hideConfirm() {
+    const modal = document.getElementById('confirm-modal');
+    if (modal) modal.classList.add('hidden');
   },
 
   _passengerShowDriverFound(driver) {
@@ -1380,20 +1592,13 @@ const APP = {
       btn.disabled = true;
       btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>';
 
-      const result = await APP.register(name, email, phone, password, 'driver');
+      const result = await APP.register(name, email, phone, password, 'driver', { model: carModel, color: carColor, plate: carPlate });
       if (!result.success) {
         btn.disabled = false;
         btn.innerHTML = btnText;
         errorEl.textContent = result.error;
         errorEl.classList.remove('hidden');
         return;
-      }
-
-      const users = APP.getUsers();
-      const driverUser = users.find(u => u.email === email);
-      if (driverUser) {
-        driverUser.car = { model: carModel, color: carColor, plate: carPlate };
-        APP.saveUsers(users);
       }
 
       APP.mostrarVista('driver');
@@ -1428,7 +1633,15 @@ const APP = {
     this._driverUpdateAvailUI();
 
     this._driverInitMap();
-    this._driverLoadRequests();
+
+    const active = this.getActiveRideForDriver(user.email);
+    if (active) {
+      d.activeRideId = active.id;
+      this._driverCheckActiveRide(active.id);
+    } else {
+      d.activeRideId = null;
+      this._driverLoadRequests();
+    }
   },
 
   _driverUpdateAvailUI() {
@@ -1471,15 +1684,15 @@ const APP = {
 
     d.map = L.map('map-driver', {
       center: [lat, lng],
-      zoom: w < 640 ? 12 : 13,
+      zoom: w < 640 ? 17 : 18,
       zoomControl: w >= 768,
       attributionControl: false
     });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(d.map);
 
     const icon = L.divIcon({
-      html: '<div style="background:#004ac6;width:16px;height:16px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>',
-      iconSize: [16, 16], iconAnchor: [8, 8], className: ''
+      html: '<div style="background:#004ac6;width:22px;height:22px;border:4px solid white;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,0.35)"></div>',
+      iconSize: [22, 22], iconAnchor: [11, 11], className: ''
     });
     d.marker = L.marker([lat, lng], { icon }).addTo(d.map).bindPopup('Tu ubicación').openPopup();
     this.updateDriverLocation(driver.email, lat, lng);
@@ -1683,11 +1896,17 @@ const APP = {
     const btn = document.getElementById('drv-cancel-ride-btn');
     if (!btn) return;
     btn.addEventListener('click', () => {
-      const d = APP._drv;
-      APP.cancelRide(rideId, 'driver');
-      d.activeRideId = null;
-      APP._driverUpdateAvailUI();
-      APP._driverShowCancelledView(null, true);
+      APP._showConfirm(
+        '¿Estás seguro de que deseas cancelar el viaje? El usuario será notificado y el viaje finalizará.',
+        () => {
+          const d = APP._drv;
+          APP.cancelRide(rideId, 'driver');
+          d.activeRideId = null;
+          APP._driverUpdateAvailUI();
+          APP._driverShowCancelledView(null, true);
+        },
+        { title: 'Cancelar viaje' }
+      );
     });
   },
 
@@ -1717,7 +1936,7 @@ const APP = {
       if (d.pickupMarker) { d.map.removeLayer(d.pickupMarker); d.pickupMarker = null; }
       if (d.routeLine) { d.map.removeLayer(d.routeLine); d.routeLine = null; }
       const c = d.marker.getLatLng();
-      d.map.setView([c.lat, c.lng], 13);
+      d.map.setView([c.lat, c.lng], 16);
       this._driverUpdateAvailUI();
       this._driverLoadRequests();
     }, { once: true });
@@ -1752,7 +1971,7 @@ const APP = {
       if (d.pickupMarker) { d.map.removeLayer(d.pickupMarker); d.pickupMarker = null; }
       if (d.routeLine) { d.map.removeLayer(d.routeLine); d.routeLine = null; }
       const c = d.marker.getLatLng();
-      d.map.setView([c.lat, c.lng], 13);
+      d.map.setView([c.lat, c.lng], 16);
       this._driverLoadRequests();
     }, { once: true });
   },

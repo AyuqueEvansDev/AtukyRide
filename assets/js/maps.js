@@ -1,9 +1,10 @@
 Object.assign(APP, {
   _dotIcon(color, size) {
+    const s = size || 22;
     return L.divIcon({
-      html: `<div style="background:${color};width:${size}px;height:${size}px;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3)"></div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
+      html: `<div style="background:${color};width:${s}px;height:${s}px;border:4px solid white;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,0.35)"></div>`,
+      iconSize: [s, s],
+      iconAnchor: [s / 2, s / 2],
       className: ''
     });
   },

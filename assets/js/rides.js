@@ -45,27 +45,69 @@ Object.assign(APP, {
 
   _onRidesChanged() {
     const view = this._currentView;
+    const user = this.getCurrentUser();
     if (view === 'driver') {
       const d = APP._drv;
       if (!d) return;
-      if (d.activeRideId) {
-        this._driverCheckActiveRide(d.activeRideId);
+      const prevId = d.activeRideId;
+      if (user) {
+        const active = this.getActiveRideForDriver(user.email);
+        d.activeRideId = active ? active.id : null;
+      }
+      const ride = d.activeRideId
+        ? this.getRides().find(r => r.id === d.activeRideId)
+        : (prevId ? this.getRides().find(r => r.id === prevId) : null);
+      if (ride) {
+        this._driverCheckActiveRide(ride.id);
       } else if (d.available) {
         this._driverLoadRequests();
       }
     } else if (view === 'passenger') {
       const p = APP._pass;
-      if (p && p.rideId) {
-        this._passengerCheckRideStatus();
+      if (!p) return;
+      const prevId = p.rideId;
+      if (user) {
+        const active = this.getActiveRideForUser(user.email);
+        p.rideId = active ? active.id : null;
+      }
+      const ride = p.rideId
+        ? this.getRides().find(r => r.id === p.rideId)
+        : (prevId ? this.getRides().find(r => r.id === prevId) : null);
+      if (ride) {
+        this._passengerCheckRideStatus(ride);
+      } else if (prevId) {
+        this._passengerResetUI();
       }
     }
+  },
+
+  getActiveRideForUser(email) {
+    if (!email) return null;
+    const rides = this.getRides().filter(r =>
+      r && r.userEmail === email &&
+      ['searching', 'accepted', 'arrived', 'in_progress'].includes(r.status)
+    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return rides[0] || null;
+  },
+
+  getActiveRideForDriver(email) {
+    if (!email) return null;
+    const rides = this.getRides().filter(r =>
+      r && r.driverEmail === email &&
+      ['accepted', 'arrived', 'in_progress'].includes(r.status)
+    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return rides[0] || null;
   },
 
   _driverCheckActiveRide(rideId) {
     const d = APP._drv;
     const ride = this.getRides().find(r => r.id === rideId);
     if (!ride) return;
-    if (ride.status === 'in_progress') {
+    if (ride.status === 'accepted') {
+      this._driverShowActiveRide(ride);
+    } else if (ride.status === 'arrived') {
+      this._driverShowArrivedView(ride, ride.userName || 'Usuario');
+    } else if (ride.status === 'in_progress') {
       this._driverShowTripInProgress(ride, ride.userName || 'Usuario');
     } else if (ride.status === 'completed' && d.activeRideId) {
       d.activeRideId = null;

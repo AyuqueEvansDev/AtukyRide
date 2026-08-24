@@ -71,31 +71,15 @@ Object.assign(APP, {
           <p class="text-xs text-[#434655] font-medium">Tarifa</p>
           <p class="text-lg font-semibold text-[#004ac6]">${this._fmtFare(p.trip.fare)}</p>
         </div>
-        <button id="pass-finish-trip-btn" class="mt-4 w-full h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">
-          <span class="material-symbols-outlined">flag</span>
-          Finalizar Viaje
+        <button id="pass-cancel-ride-btn" class="mt-4 w-full h-11 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
+          <span class="material-symbols-outlined">cancel</span>
+          Cancelar viaje
         </button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = this.UI.STATUS_TRIP;
 
-    document.getElementById('pass-finish-trip-btn').addEventListener('click', () => {
-      this._passengerFinalizeTrip();
-    }, { once: true });
-  },
-
-  _passengerFinalizeTrip() {
-    const p = APP._pass;
-    const ride = this.getRides().find(r => r.id === p.rideId);
-    if (ride) {
-      p.notifiedStatus = 'completed';
-      this.completeTrip(ride.id);
-    }
-
-    this._remove(this.ACTIVE_RIDE_KEY);
-    this.enviarMIT('RIDE_COMPLETED');
-    document.getElementById('pass-status-text').textContent = this.UI.STATUS_COMPLETED;
-    this._passengerShowTripSummary(ride);
+    this._attachPassengerCancelBtn();
   },
 
   _passengerShowTripSummary(ride) {

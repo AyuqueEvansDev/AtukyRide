@@ -17,13 +17,21 @@ Object.assign(APP, {
     firstFixDone: false,
     firstFixCb: null,
     timeoutId: null,
-    lastDbPush: 0
+    lastDbPush: 0,
+    locAvailable: false,
+    lostTimer: null
   },
 
   _startTracking(onFirstFix) {
     const T = this._tracking;
 
-    if (onFirstFix && !T.firstFixDone) T.firstFixCb = T.firstFixCb || onFirstFix;
+    if (onFirstFix && typeof onFirstFix === 'function') {
+      if (T.firstFixDone && T.applied) {
+        onFirstFix(T.applied.lat, T.applied.lng, T.applied.accuracy);
+      } else if (!T.firstFixDone) {
+        T.firstFixCb = T.firstFixCb || onFirstFix;
+      }
+    }
 
     if (this.isMIT()) {
       this._startMITLocationPoller();
@@ -31,11 +39,7 @@ Object.assign(APP, {
     }
 
     if (!navigator.geolocation) {
-      this._showGpsState('unavailable', {
-        title: 'Ubicación no disponible',
-        msg: 'Tu dispositivo no expone el GPS del navegador. En MIT App Inventor la ubicación se obtiene con el sensor nativo.',
-        btn: 'Reintentar'
-      });
+      this._markLocationLost();
       return;
     }
 
@@ -60,14 +64,12 @@ Object.assign(APP, {
       if (T.firstFixDone) return;
       if (T.best) {
         this._applyFirstFix(T.best);
-      } else if (this._gps.state !== 'permission') {
-        this._showGpsState('timeout', {
-          title: 'Buscando tu ubicación',
-          msg: 'No pudimos obtener tu ubicación todavía. Verifica que la ubicación esté activada y que tengas señal GPS.',
-          btn: 'Reintentar'
-        });
+      } else {
+        this._markLocationLost();
       }
     }, this.GPS.FIX_TIMEOUT);
+
+    this._refreshMapVisibility();
   },
 
   _onTrackPosition(pos) {
@@ -80,6 +82,8 @@ Object.assign(APP, {
 
     if (!T.best || accuracy < T.best.accuracy) T.best = { lat, lng, accuracy };
 
+    this._markLocationFound();
+
     if (!T.firstFixDone && accuracy <= this.GPS.ACCURACY_ACCEPT) {
       this._applyFirstFix(T.best);
       return;
@@ -88,44 +92,26 @@ Object.assign(APP, {
     if (T.firstFixDone) {
       this._onPositionUpdate(lat, lng, accuracy);
     }
+
+    this._refreshMapVisibility();
   },
 
   _onTrackError(err) {
     const T = this._tracking;
-    if (T.firstFixDone) return;
 
-    if (T.best) {
+    if (!T.firstFixDone && T.best) {
       this._applyFirstFix(T.best);
       return;
     }
 
-    if (err && err.code === err.PERMISSION_DENIED) {
-      this._showGpsState('permission', {
-        title: 'Permiso de ubicación requerido',
-        msg: this.isMIT()
-          ? 'Concede el permiso de ubicación para continuar. La aplicación lo solicitará automáticamente.'
-          : 'Concede el permiso de ubicación para este sitio y presiona Reintentar.',
-        btn: 'Conceder permiso'
-      });
-    } else if (err && err.code === err.POSITION_UNAVAILABLE) {
-      this._showGpsState('unavailable', {
-        title: 'Activa tu ubicación',
-        msg: 'Activa la ubicación de tu dispositivo para continuar. La aplicación lo detectará automáticamente cuando esté disponible.',
-        btn: 'Reintentar'
-      });
-    } else if (err && err.code === err.TIMEOUT) {
-      this._showGpsState('timeout', {
-        title: 'Buscando tu ubicación',
-        msg: 'No se pudo obtener tu ubicación. Verifica que tengas señal GPS y vista al cielo.',
-        btn: 'Reintentar'
-      });
-    } else {
-      this._showGpsState('unavailable', {
-        title: 'Ubicación no disponible',
-        msg: 'No pudimos obtener tu ubicación. Activa la ubicación de tu dispositivo.',
-        btn: 'Reintentar'
-      });
+    if (T.firstFixDone) {
+      if (err && (err.code === err.POSITION_UNAVAILABLE || err.code === err.TIMEOUT)) {
+        this._markLocationLost();
+      }
+      return;
     }
+
+    this._markLocationLost();
   },
 
   _applyFirstFix(pos) {
@@ -135,10 +121,53 @@ Object.assign(APP, {
     if (T.timeoutId) { clearTimeout(T.timeoutId); T.timeoutId = null; }
     this._stopGpsRetry();
     this._hideGpsOverlay();
+    this._markLocationFound();
     const cb = T.firstFixCb;
     T.firstFixCb = null;
     if (cb) cb(pos.lat, pos.lng, pos.accuracy);
     this._onPositionUpdate(pos.lat, pos.lng, pos.accuracy);
+    this._refreshMapVisibility();
+  },
+
+  _markLocationFound() {
+    const T = this._tracking;
+    if (T.lostTimer) { clearTimeout(T.lostTimer); T.lostTimer = null; }
+    T.locAvailable = true;
+    this._refreshMapVisibility();
+  },
+
+  _markLocationLost() {
+    const T = this._tracking;
+    if (T.lostTimer) return;
+    T.lostTimer = setTimeout(() => {
+      T.lostTimer = null;
+      T.locAvailable = false;
+      this._refreshMapVisibility();
+    }, 4000);
+  },
+
+  _refreshMapVisibility() {
+    const view = this._currentView;
+    const available = this._tracking.locAvailable;
+    if (view === 'passenger') {
+      const el = document.getElementById('map-passenger');
+      if (!el) return;
+      if (available) {
+        el.style.display = '';
+        if (APP._pass && APP._pass.map) setTimeout(() => APP._pass.map.invalidateSize(), 80);
+      } else {
+        el.style.display = 'none';
+      }
+    } else if (view === 'driver') {
+      const el = document.getElementById('map-driver');
+      if (!el) return;
+      if (available) {
+        el.style.display = '';
+        if (APP._drv && APP._drv.map) setTimeout(() => APP._drv.map.invalidateSize(), 80);
+      } else {
+        el.style.display = 'none';
+      }
+    }
   },
 
   _onPositionUpdate(lat, lng, accuracy) {
@@ -174,31 +203,8 @@ Object.assign(APP, {
 
   _showGpsState(state, opts) {
     this._gps.state = state;
-    const titleEl = document.getElementById('gps-overlay-title');
-    const msgEl = document.getElementById('gps-overlay-msg');
-    const btnTextEl = document.getElementById('gps-retry-btn-text');
-    if (titleEl) titleEl.textContent = opts.title;
-    if (msgEl) msgEl.textContent = opts.msg;
-    if (btnTextEl) btnTextEl.textContent = opts.btn || 'Reintentar';
-    const overlay = document.getElementById('gps-overlay');
-    if (overlay) overlay.classList.remove('hidden');
-    this._startGpsRetry();
     if (state === 'permission') this._requestMITPermission();
-
-    if (!this._gpsRetryAttached) {
-      this._gpsRetryAttached = true;
-      document.getElementById('gps-retry-btn').addEventListener('click', () => {
-        this._hideGpsOverlay();
-        const view = this._currentView;
-        if (view === 'driver') {
-          this._driverInitMap();
-        } else if (view === 'passenger') {
-          this._passengerGetLocation();
-        } else {
-          this._hideGpsOverlay();
-        }
-      });
-    }
+    this._startGpsRetry();
   },
 
   _startGpsRetry() {
@@ -253,17 +259,9 @@ Object.assign(APP, {
         this._gps.state = null;
         this._startTracking(this._tracking.firstFixCb);
       } else if (cmd === 'LOCATION|NO_PERMISSION') {
-        this._showGpsState('permission', {
-          title: 'Permiso de ubicación requerido',
-          msg: 'Concede el permiso de ubicación para continuar. La aplicación lo solicitará automáticamente.',
-          btn: 'Conceder permiso'
-        });
+        this._markLocationLost();
       } else if (cmd === 'LOCATION|GPS_OFF') {
-        this._showGpsState('unavailable', {
-          title: 'Activa tu ubicación',
-          msg: 'Activa la ubicación de tu dispositivo para continuar. La aplicación lo detectará automáticamente cuando esté disponible.',
-          btn: 'Reintentar'
-        });
+        this._markLocationLost();
       }
 
       if (typeof window.AppInventor.setWebViewString === 'function') {
