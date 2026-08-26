@@ -285,6 +285,8 @@ Object.assign(APP, {
   _driverLoadRequests() {
     const driver = this.getCurrentUser();
     const rides = this.getPendingRidesForDrivers(driver ? driver.email : null);
+    const d = APP._drv;
+    if (d) d._pendingIds = new Set(rides.map(r => r.id));
     const list = document.getElementById('drv-requests-list');
 
     if (rides.length === 0) {
@@ -345,6 +347,21 @@ Object.assign(APP, {
       this.enviarMIT('RIDE_ACCEPTED');
       this._setDriverBadge('busy');
       this._driverShowActiveRide(r);
+    });
+  },
+
+  _driverNotifyUserCancellation(prevPending) {
+    const d = APP._drv;
+    if (!d) return;
+    const pending = prevPending || d._pendingIds || new Set();
+    d._notified = d._notified || {};
+    this.getRides().forEach(r => {
+      if (r.status !== 'cancelled' || r.cancelledBy !== 'passenger') return;
+      if (d.activeRideId === r.id) return;
+      if (!pending.has(r.id)) return;
+      if (d._notified[r.id] === 'cancelled') return;
+      d._notified[r.id] = 'cancelled';
+      this._toast('El usuario canceló el viaje.');
     });
   },
 

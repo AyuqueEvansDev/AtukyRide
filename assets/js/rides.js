@@ -49,6 +49,7 @@ Object.assign(APP, {
     if (view === 'driver') {
       const d = APP._drv;
       if (!d) return;
+      const prevPending = new Set(d._pendingIds || []);
       const prevId = d.activeRideId;
       if (user) {
         const active = this.getActiveRideForDriver(user.email);
@@ -62,6 +63,7 @@ Object.assign(APP, {
       } else if (d.available) {
         this._driverLoadRequests();
       }
+      this._driverNotifyUserCancellation(prevPending);
       this._driverUpdateUserMarker();
     } else if (view === 'passenger') {
       const p = APP._pass;

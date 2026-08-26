@@ -18,6 +18,23 @@ Object.assign(APP, {
     return Math.max(this.PRICING.min, Math.round(price * 100) / 100);
   },
 
+  _isInPuquio(lat, lng) {
+    const c = this.PUQUIO;
+    if (!c || typeof lat !== 'number' || typeof lng !== 'number') return false;
+    const r = c.radiusM || 3500;
+    return this._haversine(lat, lng, c.lat, c.lng) <= r;
+  },
+
+  /* Tarifa del viaje según zona. Dentro de Puquio se usa una tarifa plana
+     fija; fuera de Puquio se calcula por distancia. Preparado para añadir
+     más zonas/tarifas diferenciadas en el futuro. */
+  _tripFare(fLat, fLng, tLat, tLng, distM) {
+    if (this._isInPuquio(fLat, fLng) && this._isInPuquio(tLat, tLng)) {
+      return this.PRICING.puquioFlat != null ? this.PRICING.puquioFlat : 2.0;
+    }
+    return this._fare(distM);
+  },
+
   _fmtFare(fare) {
     return 'S/ ' + (fare != null ? fare.toFixed(2) : '--');
   },

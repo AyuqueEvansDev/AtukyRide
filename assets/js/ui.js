@@ -53,5 +53,21 @@ Object.assign(APP, {
   _hideConfirm() {
     const modal = document.getElementById('confirm-modal');
     if (modal) modal.classList.add('hidden');
+  },
+
+  _toast(message, ms) {
+    if (!message) return;
+    let host = document.getElementById('app-toast-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'app-toast-host';
+      host.className = 'fixed top-3 left-1/2 -translate-x-1/2 z-[2000] flex flex-col items-center gap-2 w-[92%] max-w-sm';
+      document.body.appendChild(host);
+    }
+    const el = document.createElement('div');
+    el.className = 'bg-[#191b23] text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg animate-slide-up';
+    el.textContent = message;
+    host.appendChild(el);
+    setTimeout(() => { if (el.parentNode) el.remove(); }, ms || 3500);
   }
 });

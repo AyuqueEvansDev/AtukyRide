@@ -6,7 +6,7 @@ Object.assign(APP, {
   RIDES_KEY: 'chasquimoto_rides',
   ACTIVE_RIDE_KEY: 'chasquimoto_active_ride',
 
-  PRICING: { min: 2, perKm: 2 },
+  PRICING: { min: 2, perKm: 2, puquioFlat: 2.0 },
 
   GPS: {
     ACCURACY_ACCEPT: 40,
@@ -44,7 +44,8 @@ Object.assign(APP, {
     lat: -14.4333,
     lng: -74.1167,
     name: 'Puquio, Lucanas, Ayacucho, Perú',
-    zoom: 16
+    zoom: 16,
+    radiusM: 3500
   },
 
   UI: {

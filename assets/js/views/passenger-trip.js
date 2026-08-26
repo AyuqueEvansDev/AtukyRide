@@ -21,7 +21,7 @@ Object.assign(APP, {
       ? this._polylineLength(p.routeLine.getLatLngs())
       : this._haversine(ride.fromLat, ride.fromLng, ride.toLat, ride.toLng);
     p.trip.dist = dist;
-    p.trip.fare = this._fare(dist);
+    p.trip.fare = this._tripFare(ride.fromLat, ride.fromLng, ride.toLat, ride.toLng, dist);
     ride.fare = p.trip.fare;
     this.saveRides(this.getRides());
 
@@ -41,7 +41,7 @@ Object.assign(APP, {
         p.routeLine = this._drawRoutePolyline(p.map, coords);
         if (p.trip.fare == null) {
           p.trip.dist = this._polylineLength(p.routeLine.getLatLngs());
-          p.trip.fare = this._fare(p.trip.dist || 0);
+          p.trip.fare = this._tripFare(ride.fromLat, ride.fromLng, ride.toLat, ride.toLng, p.trip.dist || 0);
           ride.fare = p.trip.fare;
           this.saveRides(this.getRides());
         }

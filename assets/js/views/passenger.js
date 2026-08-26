@@ -441,7 +441,9 @@ Object.assign(APP, {
     const user = this.getCurrentUser();
     if (!user) return;
 
-    const fare = this._fare(p.trip.dist || 0) || this.PRICING.min;
+    const fare = (p.userCoords && p.destCoords)
+      ? this._tripFare(p.userCoords[0], p.userCoords[1], p.destCoords[0], p.destCoords[1], p.trip.dist || 0)
+      : this.PRICING.puquioFlat || 2.0;
 
     const rides = this.getRides();
     const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords, fare);
@@ -489,7 +491,9 @@ Object.assign(APP, {
 
   _passengerShowRouteInfo(distM, durSec) {
     const p = APP._pass;
-    const fare = this._fare(distM);
+    const fare = (p.userCoords && p.destCoords)
+      ? this._tripFare(p.userCoords[0], p.userCoords[1], p.destCoords[0], p.destCoords[1], distM)
+      : this._fare(distM);
     p.trip.dist = distM;
     document.getElementById('pass-dist-value').textContent = this._fmtDist(distM);
     document.getElementById('pass-time-value').textContent = this._fmtTime(durSec);
