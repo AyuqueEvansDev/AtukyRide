@@ -31,21 +31,22 @@ Object.assign(APP, {
   },
 
   /* Contexto de búsqueda de lugares: prioriza Puquio, Lucanas, Ayacucho, Perú.
-     viewbox = minlon,maxlat,maxlon,minlat (área amplia centrada en Puquio). */
+     viewbox = minlon,maxlat,maxlon,minlat (área centrada en la ciudad de Puquio).
+     Se usa como sesgo de búsqueda, no como restricción dura. */
   PLACES: {
     COUNTRY: 'pe',
-    VIEWBOX: '-74.32,-14.26,-73.90,-14.62',
+    VIEWBOX: '-74.20,-14.60,-74.00,-14.80',
     FOCUS: 'Puquio, Lucanas, Ayacucho, Perú'
   },
 
-  /* Zona prioritaria del sistema (aprox. 90% del enfoque). Usada como
-     centro por defecto y para reforzar la búsqueda/rutas en Puquio. */
+  /* Centro de la ciudad de Puquio (capital de Lucanas, Ayacucho). Usado como
+     sesgo por defecto y para validar que los resultados corresponden a Puquio. */
   PUQUIO: {
-    lat: -14.4333,
-    lng: -74.1167,
+    lat: -14.691,
+    lng: -74.124,
     name: 'Puquio, Lucanas, Ayacucho, Perú',
     zoom: 16,
-    radiusM: 15000
+    radiusM: 8000
   },
 
   UI: {

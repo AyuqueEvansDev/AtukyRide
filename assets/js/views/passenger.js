@@ -262,16 +262,29 @@ Object.assign(APP, {
     const limitN = limit || 8;
     const qNorm = this._expandQuery(q);
     const rawNorm = this._normalizeText(q);
-    const base = `https://nominatim.openstreetmap.org/search?format=json` +
+    const qRaw = this._normalizeText(q);
+    const base = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1` +
       `&countrycodes=${this.PLACES.COUNTRY}&limit=${limitN}`;
     const tryQuery = (qq, withBox) => {
-      const url = `${base}${withBox ? '&viewbox=' + this.PLACES.VIEWBOX + '&bounded=1' : ''}&q=${encodeURIComponent(qq)}`;
+      const url = `${base}${withBox ? '&viewbox=' + this.PLACES.VIEWBOX : ''}&q=${encodeURIComponent(qq)}`;
       return fetch(url).then(r => r.json()).then(d => d || []).catch(() => []);
     };
-    return tryQuery(qNorm, true)
-      .then(r => (r && r.length) ? r : tryQuery(rawNorm, true))
-      .then(r => (r && r.length) ? r : tryQuery(qNorm, false))
-      .then(results => this._rankPlaces(results || [], qNorm, limitN));
+    const ctx = qRaw.indexOf('puquio') >= 0 ? qNorm : qNorm + ' Puquio';
+    const fullCtx = qRaw.indexOf('puquio') >= 0 ? qNorm + ', Lucanas, Ayacucho' : qNorm + ' Puquio, Lucanas, Ayacucho';
+    const variants = [ctx, fullCtx, rawNorm, qNorm];
+    const run = (i) => {
+      if (i >= variants.length) return Promise.resolve([]);
+      const qq = variants[i];
+      return tryQuery(qq, true)
+        .then(r => this._rankPlaces(r || [], qNorm, limitN))
+        .then(ranked => {
+          if (ranked && ranked.length) return ranked;
+          return tryQuery(qq, false)
+            .then(r => this._rankPlaces(r || [], qNorm, limitN))
+            .then(ranked2 => (ranked2 && ranked2.length) ? ranked2 : run(i + 1));
+        });
+    };
+    return run(0);
   },
 
   _normalizeText(s) {
@@ -348,13 +361,19 @@ Object.assign(APP, {
   },
 
   _inPuquio(r) {
-    const n = this._normalizeText((r && r.display_name) || '');
-    if (n.includes('puquio')) return true;
+    if (!r) return false;
+    const a = r.address || {};
+    const place = (a.town || a.village || a.city || a.municipality || a.county || '').toString().toLowerCase();
+    if (place.includes('puquio')) return true;
+    const n = this._normalizeText(r.display_name || '');
+    if (n.includes('puquio') && this._nearPuquio(r)) return true;
+    return this._nearPuquio(r);
+  },
+
+  _nearPuquio(r) {
     const c = this.PUQUIO;
-    if (c && r && r.lat && r.lon) {
-      return this._haversine(parseFloat(r.lat), parseFloat(r.lon), c.lat, c.lng) <= (c.radiusM || 8000);
-    }
-    return false;
+    if (!c || !r || !r.lat || !r.lon) return false;
+    return this._haversine(parseFloat(r.lat), parseFloat(r.lon), c.lat, c.lng) <= (c.radiusM || 8000);
   },
 
   _rankPlaces(results, qNorm, limitN) {
@@ -433,18 +452,7 @@ Object.assign(APP, {
           .catch(() => {});
       }
     };
-    if (this._inPuquio({ lat: lat, lon: lng })) {
-      accept();
-    } else {
-      fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
-        .then(r => r.json())
-        .then(d => {
-          const n = this._normalizeText((d && d.display_name) || '');
-          if (n.includes('puquio')) accept(d.display_name);
-          else alert('Solo se permiten ubicaciones dentro de Puquio.');
-        })
-        .catch(() => alert('No se pudo verificar la ubicación. Inténtalo de nuevo.'));
-    }
+    accept();
   },
 
   _passengerAddStartMarker(lat, lng, name) {
@@ -459,22 +467,7 @@ Object.assign(APP, {
     if (!p.destCoords || !p.userCoords) return;
     const user = this.getCurrentUser();
     if (!user) return;
-    const coords = p.userCoords;
-    if (this._inPuquio({ lat: coords[0], lon: coords[1] })) {
-      this._doRequestRide(user);
-      return;
-    }
-    fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords[0]}&lon=${coords[1]}`)
-      .then(r => r.json())
-      .then(d => {
-        const n = this._normalizeText((d && d.display_name) || '');
-        if (n.includes('puquio') || this._inPuquio({ lat: coords[0], lon: coords[1] })) {
-          this._doRequestRide(user);
-        } else {
-          alert('Tu ubicación actual está fuera de Puquio. La aplicación solo funciona en Puquio.');
-        }
-      })
-      .catch(() => alert('No se pudo verificar tu ubicación. Inténtalo de nuevo.'));
+    this._doRequestRide(user);
   },
 
   _doRequestRide(user) {
