@@ -1,7 +1,7 @@
 Object.assign(APP, {
   _pass: {
     map: null, userMarker: null, routeLine: null, destMarker: null, startMarker: null,
-    driverMarkers: {},
+    driverMarkers: {}, assignedMarker: null,
     userCoords: null, destCoords: null, destName: '',
     rideId: null, notifiedStatus: null,
     trip: { dist: 0, fare: null }
@@ -32,7 +32,7 @@ Object.assign(APP, {
     document.getElementById('pass-start-btn').addEventListener('click', () => APP._passengerRequestRide());
 
     document.getElementById('pass-btn-home').addEventListener('click', () => {
-      APP._passengerSearchPlace('Miraflores, Lima, Perú');
+      APP._passengerSearchPlace(APP.PLACES.FOCUS);
     });
 
     document.getElementById('pass-nav-history').addEventListener('click', () => APP._openPassengerHistory());
@@ -167,50 +167,78 @@ Object.assign(APP, {
     if (!p.map) return;
 
     const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
-    const show = !ride || ride.status === 'searching';
-    if (!show) {
-      Object.values(p.driverMarkers).forEach(m => p.map.removeLayer(m));
-      p.driverMarkers = {};
-      const countEl = document.getElementById('pass-avail-count');
-      if (countEl) countEl.classList.add('hidden');
+    const status = ride ? ride.status : null;
+
+    const countEl = document.getElementById('pass-avail-count');
+
+    if (!ride || status === 'searching') {
+      if (p.assignedMarker) { p.map.removeLayer(p.assignedMarker); p.assignedMarker = null; }
+      const drivers = this.getUsers().filter(u =>
+        u && u.role === 'driver' && u.available !== false &&
+        u.location && u.location.lat && u.location.lng
+      );
+
+      const present = {};
+      drivers.forEach(d => {
+        present[d.email] = true;
+        const pos = [d.location.lat, d.location.lng];
+        if (p.driverMarkers[d.email]) {
+          p.driverMarkers[d.email].setLatLng(pos);
+        } else {
+          p.driverMarkers[d.email] = L.marker(pos, {
+            icon: this._driverIcon(this.MAP.COLORS.driver, 22),
+            zIndexOffset: -100
+          }).addTo(p.map).bindPopup(d.name ? 'Conductor disponible: ' + d.name : 'Conductor disponible');
+        }
+      });
+
+      Object.keys(p.driverMarkers).forEach(email => {
+        if (!present[email]) {
+          p.map.removeLayer(p.driverMarkers[email]);
+          delete p.driverMarkers[email];
+        }
+      });
+
+      if (countEl) {
+        if (drivers.length > 0) {
+          countEl.textContent = drivers.length;
+          countEl.classList.remove('hidden');
+        } else {
+          countEl.classList.add('hidden');
+        }
+      }
       return;
     }
 
-    const drivers = this.getUsers().filter(u =>
-      u && u.role === 'driver' && u.available !== false &&
-      u.location && u.location.lat && u.location.lng
-    );
+    if (['accepted', 'arrived', 'in_progress'].includes(status)) {
+      Object.values(p.driverMarkers).forEach(m => p.map.removeLayer(m));
+      p.driverMarkers = {};
+      if (countEl) countEl.classList.add('hidden');
 
-    const present = {};
-    drivers.forEach(d => {
-      present[d.email] = true;
-      const pos = [d.location.lat, d.location.lng];
-      if (p.driverMarkers[d.email]) {
-        p.driverMarkers[d.email].setLatLng(pos);
-      } else {
-        p.driverMarkers[d.email] = L.marker(pos, {
-          icon: this._driverIcon(this.MAP.COLORS.driver, 22),
-          zIndexOffset: -100
-        }).addTo(p.map).bindPopup(d.name ? 'Conductor disponible: ' + d.name : 'Conductor disponible');
+      const driver = ride.driverEmail ? this.getDriverByEmail(ride.driverEmail) : null;
+      if (driver && driver.location && driver.location.lat) {
+        const pos = [driver.location.lat, driver.location.lng];
+        const label = driver.name ? 'Tu conductor: ' + driver.name : 'Tu conductor';
+        if (p.assignedMarker) {
+          this._smoothMarker(p.assignedMarker, pos[0], pos[1]);
+          p.assignedMarker.setPopupContent(label);
+        } else {
+          p.assignedMarker = L.marker(pos, {
+            icon: this._driverIcon(this.MAP.COLORS.driver, 26),
+            zIndexOffset: 200
+          }).addTo(p.map).bindPopup(label);
+        }
+      } else if (p.assignedMarker) {
+        p.map.removeLayer(p.assignedMarker);
+        p.assignedMarker = null;
       }
-    });
-
-    Object.keys(p.driverMarkers).forEach(email => {
-      if (!present[email]) {
-        p.map.removeLayer(p.driverMarkers[email]);
-        delete p.driverMarkers[email];
-      }
-    });
-
-    const countEl = document.getElementById('pass-avail-count');
-    if (countEl) {
-      if (drivers.length > 0) {
-        countEl.textContent = drivers.length;
-        countEl.classList.remove('hidden');
-      } else {
-        countEl.classList.add('hidden');
-      }
+      return;
     }
+
+    Object.values(p.driverMarkers).forEach(m => p.map.removeLayer(m));
+    p.driverMarkers = {};
+    if (p.assignedMarker) { p.map.removeLayer(p.assignedMarker); p.assignedMarker = null; }
+    if (countEl) countEl.classList.add('hidden');
   },
 
   _passengerGetLocation() {
@@ -231,39 +259,119 @@ Object.assign(APP, {
   },
 
   _searchPlaces(q, limit) {
-    const query = encodeURIComponent(q);
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}` +
-      `&countrycodes=${this.PLACES.COUNTRY}&limit=${limit || 8}&viewbox=${this.PLACES.VIEWBOX}`;
-    return fetch(url)
-      .then(r => r.json())
-      .then(data => this._prioritizePuquio(data || [], q))
-      .catch(() => []);
+    const limitN = limit || 8;
+    const qNorm = this._expandQuery(q);
+    const rawNorm = this._normalizeText(q);
+    const base = `https://nominatim.openstreetmap.org/search?format=json` +
+      `&countrycodes=${this.PLACES.COUNTRY}&limit=${limitN}`;
+    const tryQuery = (qq, withBox) => {
+      const url = `${base}${withBox ? '&viewbox=' + this.PLACES.VIEWBOX : ''}&q=${encodeURIComponent(qq)}`;
+      return fetch(url).then(r => r.json()).then(d => d || []).catch(() => []);
+    };
+    return tryQuery(qNorm, true)
+      .then(r => (r && r.length) ? r : tryQuery(rawNorm, true))
+      .then(r => (r && r.length) ? r : tryQuery(qNorm, false))
+      .then(results => this._rankPlaces(results || [], qNorm, limitN));
   },
 
-  _prioritizePuquio(results, q) {
+  _normalizeText(s) {
+    return (s || '').toString().toLowerCase()
+      .normalize('NFD').replace(/\p{Diacritic}/gu, '')
+      .replace(/[^\w\s]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  },
+
+  _expandQuery(q) {
+    const syn = {
+      'colegio': 'institucion educativa', 'ie': 'institucion educativa', 'i.e': 'institucion educativa',
+      'institucion': 'institucion educativa', 'escuela': 'institucion educativa', 'instituto': 'institucion educativa',
+      'clinica': 'clinica', 'hospital': 'hospital', 'posta': 'hospital', 'centro de salud': 'hospital',
+      'mercado': 'mercado', 'plaza': 'plaza', 'municipalidad': 'municipalidad', 'municipio': 'municipalidad',
+      'universidad': 'universidad', 'parque': 'parque', 'av': 'avenida', 'av.': 'avenida',
+      'jr': 'jiron', 'jr.': 'jiron', 'carretera': 'carretera', 'ctra': 'carretera',
+      'estadio': 'estadio', 'polideportivo': 'polideportivo', 'iglesia': 'iglesia', 'templo': 'iglesia',
+      'catedral': 'iglesia', 'terminal': 'terminal', 'estacion': 'estacion', 'avenida': 'avenida'
+    };
+    let txt = this._normalizeText(q);
+    txt = txt.split(' ').map(tok => syn[tok] || tok).join(' ');
+    return txt;
+  },
+
+  _levenshtein(a, b) {
+    a = a || ''; b = b || '';
+    const m = a.length, n = b.length;
+    if (!m) return n; if (!n) return m;
+    const prev = Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      let cur = [i];
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      }
+      prev.splice(0, prev.length, ...cur);
+    }
+    return prev[n];
+  },
+
+  _tokenSim(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.includes(b) || b.includes(a)) return 0.85;
+    const m = Math.max(a.length, b.length);
+    return m ? 1 - this._levenshtein(a, b) / m : 0;
+  },
+
+  _scorePlace(r, qNorm, userCoords) {
+    const name = this._normalizeText(r.display_name || '');
+    const qt = qNorm.split(' ').filter(Boolean);
+    const rt = name.split(' ').filter(Boolean);
+    let inter = 0;
+    qt.forEach(t => { if (rt.includes(t)) inter++; });
+    const union = new Set([...qt, ...rt]).size || 1;
+    const jacc = inter / union;
+    const contains = name.includes(qNorm) ? 1 : 0;
+    let fuzzy = 0, fc = 0;
+    qt.forEach(t => {
+      let best = 0;
+      rt.forEach(rtok => { best = Math.max(best, this._tokenSim(t, rtok)); });
+      fuzzy += best; fc++;
+    });
+    fuzzy = fc ? fuzzy / fc : 0;
+    let score = 0.5 * jacc + 0.2 * contains + 0.3 * fuzzy;
+    if (userCoords && r.lat && r.lon) {
+      const d = this._haversine(userCoords[0], userCoords[1], parseFloat(r.lat), parseFloat(r.lon));
+      const prox = 1 / (1 + d / 1000);
+      score *= (0.35 + 0.65 * prox);
+    }
+    return score;
+  },
+
+  _inCoreZone(r) {
+    const n = this._normalizeText((r && r.display_name) || '');
+    return n.includes('puquio') || n.includes('lucanas') || n.includes('ayacucho');
+  },
+
+  _rankPlaces(results, qNorm, limitN) {
     if (!Array.isArray(results) || !results.length) return results;
     const p = APP._pass;
-    const hasUser = !!(p && p.userCoords);
-    const score = r => {
-      const n = (r.display_name || '').toLowerCase();
-      let s = 0;
-      if (n.includes('puquio')) s += 100;
-      if (n.includes('lucanas')) s += 40;
-      if (n.includes('ayacucho')) s += 20;
-      if (n.includes('peru')) s += 5;
-      return s;
-    };
-    const inPuquio = results.filter(r => score(r) >= 100);
-    const others = results.filter(r => score(r) < 100);
-    if (hasUser) {
-      const d = r => this._haversine(p.userCoords[0], p.userCoords[1], parseFloat(r.lat), parseFloat(r.lon));
-      inPuquio.sort((a, b) => d(a) - d(b));
-      others.sort((a, b) => d(a) - d(b));
-    } else {
-      inPuquio.sort((a, b) => score(b) - score(a));
-      others.sort((a, b) => score(b) - score(a));
-    }
-    return inPuquio.concat(others);
+    const userCoords = p && p.userCoords;
+    const scored = results.map(r => {
+      let s = this._scorePlace(r, qNorm, userCoords);
+      const n = this._normalizeText(r.display_name || '');
+      if (n.includes('puquio')) s += 0.5;
+      else if (n.includes('lucanas')) s += 0.25;
+      else if (n.includes('ayacucho')) s += 0.12;
+      if (n.includes('peru')) s += 0.05;
+      r._score = s;
+      return r;
+    });
+    scored.sort((a, b) => {
+      const ca = this._inCoreZone(a), cb = this._inCoreZone(b);
+      if (ca !== cb) return cb ? 1 : -1;
+      return (b._score || 0) - (a._score || 0);
+    });
+    return typeof limitN === 'number' ? scored.slice(0, limitN) : scored;
   },
 
   _setupPassengerAutocomplete() {
@@ -333,12 +441,20 @@ Object.assign(APP, {
     const user = this.getCurrentUser();
     if (!user) return;
 
+    const offerInput = document.getElementById('pass-offer-input');
+    let offer = parseFloat(offerInput && offerInput.value);
+    if (!offer || offer <= 0) {
+      offer = this._fare(p.trip.dist || 0) || this.PRICING.min;
+    }
+
     const rides = this.getRides();
     const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords);
     ride.status = 'searching';
     p.rideId = ride.id;
     p.notifiedStatus = 'searching';
+    p._fareSig = null;
     this.saveRides(rides);
+    this.proposeFare(ride.id, 'user', offer, user.email);
     this._set(this.ACTIVE_RIDE_KEY, { rideId: ride.id });
     document.getElementById('pass-ride-form').classList.add('hidden');
     this._passengerShowSearching();
@@ -377,9 +493,14 @@ Object.assign(APP, {
   },
 
   _passengerShowRouteInfo(distM, durSec) {
+    const p = APP._pass;
+    const fare = this._fare(distM);
+    p.trip.dist = distM;
     document.getElementById('pass-dist-value').textContent = this._fmtDist(distM);
     document.getElementById('pass-time-value').textContent = this._fmtTime(durSec);
-    document.getElementById('pass-fare-value').textContent = this._fmtFare(this._fare(distM));
+    document.getElementById('pass-fare-value').textContent = this._fmtFare(fare);
+    const offerInput = document.getElementById('pass-offer-input');
+    if (offerInput && !offerInput.value) offerInput.value = fare.toFixed(2);
     document.getElementById('pass-route-info').classList.remove('hidden');
   },
 
@@ -398,9 +519,13 @@ Object.assign(APP, {
     }
     if (!ride) return;
 
-    if (ride.status === 'searching' && p.notifiedStatus !== 'searching') {
-      p.notifiedStatus = 'searching';
-      this._passengerShowSearching();
+    if (ride.status === 'searching') {
+      const sig = `${ride.fare}|${ride.fareBy}|${ride.fareAgreed}|${ride.negotiatingWith}`;
+      if (p._fareSig !== sig) {
+        p._fareSig = sig;
+        p.notifiedStatus = 'searching';
+        this._passengerShowSearching();
+      }
       return;
     }
 
@@ -460,27 +585,84 @@ Object.assign(APP, {
     p.destName = '';
     p.rideId = null;
     p.notifiedStatus = null;
+    p._fareSig = null;
     this._remove(this.ACTIVE_RIDE_KEY);
   },
 
   _passengerShowSearching() {
+    const p = APP._pass;
+    const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
     const statusView = document.getElementById('pass-ride-status');
     document.getElementById('pass-ride-form').classList.add('hidden');
     statusView.classList.remove('hidden');
+
+    const fare = ride ? ride.fare : null;
+    const fareBy = ride ? ride.fareBy : null;
+    const byDriver = fareBy === 'driver';
+    const offersHtml = this._fareOffersHtml(ride);
+    p._fareSig = `${fare}|${fareBy}|${ride ? ride.fareAgreed : false}|${ride ? ride.negotiatingWith : null}`;
+
+    let body = '';
+    if (byDriver) {
+      body = `
+        <p class="text-sm text-[#434655] mt-1">${ride.driverName || 'El conductor'} ofrece <b class="text-[#004ac6] text-lg">${this._fmtFare(fare)}</b></p>
+        <button id="pass-accept-fare" class="w-full mt-3 h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>
+        <div class="mt-2 flex items-center gap-2">
+          <span class="text-[#004ac6] text-sm font-semibold whitespace-nowrap">S/</span>
+          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-xl px-3 py-2 text-sm outline-none min-w-0" placeholder="Tu contraoferta"/>
+          <button id="pass-counter-btn" class="h-11 px-4 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Ofertar</button>
+        </div>`;
+    } else {
+      body = `
+        <p class="text-sm text-[#434655] mt-1">Tu oferta: <b class="text-[#7c3aed] text-lg">${this._fmtFare(fare)}</b></p>
+        <p class="text-xs text-[#434655] mt-1">Esperando que un conductor acepte tu precio...</p>
+        <div class="mt-2 flex items-center gap-2">
+          <span class="text-[#004ac6] text-sm font-semibold whitespace-nowrap">S/</span>
+          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-xl px-3 py-2 text-sm outline-none min-w-0" placeholder="Modificar oferta"/>
+          <button id="pass-counter-btn" class="h-11 px-4 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Actualizar</button>
+        </div>`;
+    }
+
     statusView.innerHTML = `
       <div class="text-center py-6 animate-slide-up">
         <div class="inline-flex items-center justify-center w-16 h-16 bg-[#eeefff] rounded-full mb-4 animate-search-pulse">
-          <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">radar</span>
+          <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">handshake</span>
         </div>
-        <p class="text-base font-semibold text-[#191b23]">Buscando conductor</p>
-        <p class="text-sm text-[#434655] mt-1">Esperando a que un conductor acepte tu solicitud...</p>
-        <button id="pass-cancel-ride-btn" class="mt-5 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">
-          Cancelar Viaje
-        </button>
+        <p class="text-base font-semibold text-[#191b23]">Negociando el viaje</p>
+        ${body}
+        <div class="mt-3 text-left bg-[#f9f9ff] rounded-xl p-3 max-h-32 overflow-y-auto">
+          <p class="text-xs font-semibold text-[#434655] mb-1">Propuestas</p>
+          ${offersHtml}
+        </div>
+        <button id="pass-cancel-ride-btn" class="mt-4 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar Viaje</button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = this.UI.STATUS_SEARCHING;
     this._attachPassengerCancelBtn();
+
+    const acceptBtn = document.getElementById('pass-accept-fare');
+    if (acceptBtn) acceptBtn.addEventListener('click', () => {
+      this.acceptFare(p.rideId, 'user').then(r => {
+        if (r && r.status === 'accepted') { p.notifiedStatus = 'accepted'; this._passengerCheckRideStatus(r); }
+      });
+    });
+    const counterBtn = document.getElementById('pass-counter-btn');
+    if (counterBtn) counterBtn.addEventListener('click', () => {
+      const v = parseFloat(document.getElementById('pass-counter-input').value);
+      if (!v || v <= 0) { alert('Ingresa un monto válido.'); return; }
+      this.proposeFare(p.rideId, 'user', v, this.getCurrentUser().email);
+    });
+  },
+
+  _fareOffersHtml(ride) {
+    if (!ride || !ride.offers || !ride.offers.length) {
+      return '<p class="text-xs text-[#737686]">Aún no hay propuestas.</p>';
+    }
+    return ride.offers.slice().reverse().map(o => {
+      const who = o.by === 'user' ? 'Tú' : (ride.driverName || 'Conductor');
+      const cls = o.by === 'user' ? 'text-[#7c3aed]' : 'text-[#004ac6]';
+      return `<p class="text-xs text-[#434655] py-0.5"><span class="font-semibold ${cls}">${who}</span> ofreció ${this._fmtFare(o.amount)}</p>`;
+    }).join('');
   },
 
   _attachPassengerCancelBtn() {
@@ -505,6 +687,8 @@ Object.assign(APP, {
 
   _passengerShowDriverFound(driver) {
     this.enviarMIT('DRIVER_FOUND');
+    const p = APP._pass;
+    const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
     const statusView = document.getElementById('pass-ride-status');
     statusView.innerHTML = `
       <div class="animate-slide-up">
@@ -519,6 +703,10 @@ Object.assign(APP, {
               <span class="material-symbols-outlined text-[13px] text-[#f59e0b]" style="font-variation-settings:'FILL' 1;">star</span>
               <span class="text-xs text-[#434655]">${driver.rating} · ${driver.rides} viajes</span>
             </div>
+          </div>
+          <div class="flex flex-col items-end flex-shrink-0">
+            <span class="text-[10px] uppercase tracking-wide text-[#737686]">Tarifa</span>
+            <span class="text-base font-bold text-[#004ac6]">${this._fmtFare(ride ? ride.fare : null)}</span>
           </div>
         </div>
         <div class="mt-3 text-center">

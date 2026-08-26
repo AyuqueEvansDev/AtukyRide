@@ -62,6 +62,7 @@ Object.assign(APP, {
       } else if (d.available) {
         this._driverLoadRequests();
       }
+      this._driverUpdateUserMarker();
     } else if (view === 'passenger') {
       const p = APP._pass;
       if (!p) return;
@@ -135,7 +136,13 @@ Object.assign(APP, {
       arrivedAt: null,
       startedAt: null,
       completedAt: null,
-      driverLocation: null
+      driverLocation: null,
+      fare: null,
+      fareBy: null,
+      fareAgreed: false,
+      negotiatingWith: null,
+      declinedBy: [],
+      offers: []
     };
     rides.push(ride);
     this.saveRides(rides);
@@ -207,7 +214,96 @@ Object.assign(APP, {
     return ride;
   },
 
-  getPendingRidesForDrivers() {
-    return this.getRides().filter(r => r.status === 'searching');
+  getPendingRidesForDrivers(email) {
+    return this.getRides().filter(r =>
+      r.status === 'searching' &&
+      (!r.negotiatingWith || r.negotiatingWith === email) &&
+      (!email || !(r.declinedBy || []).includes(email))
+    );
+  },
+
+  proposeFare(rideId, by, amount, email) {
+    const rides = this.getRides();
+    const r = rides.find(x => x.id === rideId);
+    if (!r || r.status !== 'searching') return null;
+    amount = Math.max(0, Number(amount) || 0);
+    if (!amount) return null;
+    r.fare = amount;
+    r.fareBy = by;
+    r.fareAgreed = false;
+    if (by === 'driver') r.negotiatingWith = email;
+    r.offers = r.offers || [];
+    r.offers.push({ by, amount, at: Date.now() });
+    if (r.offers.length > 30) r.offers = r.offers.slice(-30);
+    this.saveRides(rides);
+    return r;
+  },
+
+  _claimRide(rideId, email) {
+    return new Promise((resolve) => {
+      if (!this.dbReady()) { resolve(true); return; }
+      const ref = this._ridesDb().child(rideId).child('claim');
+      ref.transaction(
+        current => {
+          if (current && current.email) return current;
+          return { email, at: Date.now() };
+        },
+        (err, committed, snap) => {
+          if (err) { resolve(false); return; }
+          const val = snap && snap.val();
+          resolve(!!(committed && val && val.email === email));
+        }
+      );
+    });
+  },
+
+  acceptFare(rideId, by) {
+    return new Promise((resolve) => {
+      const rides = this.getRides();
+      const r = rides.find(x => x.id === rideId);
+      if (!r || r.status !== 'searching' || r.fareAgreed) { resolve(r); return; }
+      let driverEmail = null;
+      if (by === 'driver') {
+        const me = this.getCurrentUser();
+        if (!me) { resolve(null); return; }
+        driverEmail = r.fareBy === 'user' ? me.email : (r.negotiatingWith || me.email);
+      } else {
+        driverEmail = r.negotiatingWith;
+      }
+      if (!driverEmail) { resolve(null); return; }
+
+      const finalize = () => {
+        const driver = this.getUsers().find(u => u.email === driverEmail);
+        r.driverEmail = driverEmail;
+        r.driverName = driver ? driver.name : '';
+        r.driverCar = driver ? (driver.car || { color: '', model: '', plate: '' }) : { color: '', model: '', plate: '' };
+        r.driverRating = driver ? (driver.rating || 5.0) : 5.0;
+        r.driverRides = driver ? (driver.rides || 0) : 0;
+        r.fareAgreed = true;
+        r.status = 'accepted';
+        r.acceptedAt = Date.now();
+        this.saveRides(rides);
+        this.setDriverAvailable(driverEmail, false);
+        resolve(r);
+      };
+
+      if (by === 'driver') {
+        this._claimRide(rideId, driverEmail).then(won => {
+          if (!won) { resolve(r); return; }
+          finalize();
+        });
+      } else {
+        finalize();
+      }
+    });
+  },
+
+  declineRide(rideId, email) {
+    const rides = this.getRides();
+    const r = rides.find(x => x.id === rideId);
+    if (!r) return;
+    r.declinedBy = r.declinedBy || [];
+    if (!r.declinedBy.includes(email)) r.declinedBy.push(email);
+    this.saveRides(rides);
   }
 });

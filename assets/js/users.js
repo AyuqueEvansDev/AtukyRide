@@ -89,6 +89,7 @@ Object.assign(APP, {
       const d = APP._drv;
       if (d && !d.activeRideId && d.available) this._driverLoadRequests();
       if (d && !d.map) this._driverInitMap();
+      if (d && d.map) this._driverUpdateUserMarker();
     }
     if (view === 'passenger') {
       const p = APP._pass;
@@ -107,10 +108,14 @@ Object.assign(APP, {
   },
 
   updateDriverLocation(email, lat, lng) {
+    this.updateUserLocation(email, lat, lng);
+  },
+
+  updateUserLocation(email, lat, lng) {
     const users = this.getUsers();
-    const driver = users.find(u => u.email === email);
-    if (driver) {
-      driver.location = { lat, lng };
+    const u = users.find(x => x.email === email);
+    if (u) {
+      u.location = { lat, lng };
       this.saveUsers(users);
     }
   },

@@ -1,6 +1,6 @@
 Object.assign(APP, {
   _drv: {
-    map: null, marker: null, pickupMarker: null, routeLine: null,
+    map: null, marker: null, pickupMarker: null, userMarker: null, routeLine: null,
     available: true, activeRideId: null
   },
 
@@ -177,6 +177,7 @@ Object.assign(APP, {
     if (active) {
       d.activeRideId = active.id;
       this._driverCheckActiveRide(active.id);
+      this._driverUpdateUserMarker();
     } else {
       d.activeRideId = null;
       this._driverLoadRequests();
@@ -254,8 +255,36 @@ Object.assign(APP, {
     setTimeout(() => d.map.invalidateSize(), 100);
   },
 
+  _driverUpdateUserMarker() {
+    const d = APP._drv;
+    if (!d.map) return;
+    const ride = d.activeRideId ? this.getRides().find(r => r.id === d.activeRideId) : null;
+    const show = ride && ['accepted', 'arrived', 'in_progress'].includes(ride.status);
+    if (!show) {
+      if (d.userMarker) { d.map.removeLayer(d.userMarker); d.userMarker = null; }
+      return;
+    }
+    const name = ride.userName || 'Usuario';
+    let lat = ride.fromLat, lng = ride.fromLng;
+    const user = this.getUsers().find(u => u.email === ride.userEmail);
+    if (user && user.location && user.location.lat) { lat = user.location.lat; lng = user.location.lng; }
+    if (!lat || !lng) {
+      if (d.userMarker) { d.map.removeLayer(d.userMarker); d.userMarker = null; }
+      return;
+    }
+    const pos = [lat, lng];
+    if (d.userMarker) {
+      this._smoothMarker(d.userMarker, lat, lng);
+      d.userMarker.setPopupContent(name);
+    } else {
+      d.userMarker = L.marker(pos, { icon: this._dotIcon(this.MAP.COLORS.passenger, 18) })
+        .addTo(d.map).bindPopup(name);
+    }
+  },
+
   _driverLoadRequests() {
-    const rides = this.getPendingRidesForDrivers();
+    const driver = this.getCurrentUser();
+    const rides = this.getPendingRidesForDrivers(driver ? driver.email : null);
     const list = document.getElementById('drv-requests-list');
 
     if (rides.length === 0) {
@@ -270,6 +299,32 @@ Object.assign(APP, {
 
     list.innerHTML = rides.map(r => {
       const userName = r.userName || 'Usuario';
+      const fare = r.fare;
+      const fareByUser = r.fareBy === 'user';
+      const isMine = r.negotiatingWith === (driver && driver.email);
+      let actions = '';
+      if (fareByUser) {
+        actions = `
+          <button class="drv-accept-btn w-full mt-3 h-10 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
+          <div class="mt-2 flex items-center gap-2">
+            <span class="text-[#004ac6] text-sm font-semibold">S/</span>
+            <input class="drv-offer-input flex-1 bg-white border border-[#c3c6d7] rounded-xl px-2 py-1.5 text-sm outline-none min-w-0" data-ride-id="${r.id}" placeholder="Contraofertar"/>
+            <button class="drv-counter-btn h-9 px-3 bg-[#e7e7f3] text-[#004ac6] text-sm font-semibold rounded-xl active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Ofertar</button>
+          </div>
+          <button class="drv-reject-btn mt-2 w-full text-xs text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>`;
+      } else if (isMine) {
+        actions = `
+          <p class="text-xs text-[#434655] mt-2">Esperando respuesta del usuario (${APP._fmtFare(fare)})</p>
+          <div class="mt-2 flex items-center gap-2">
+            <span class="text-[#004ac6] text-sm font-semibold">S/</span>
+            <input class="drv-offer-input flex-1 bg-white border border-[#c3c6d7] rounded-xl px-2 py-1.5 text-sm outline-none min-w-0" data-ride-id="${r.id}" placeholder="Modificar mi oferta"/>
+            <button class="drv-counter-btn h-9 px-3 bg-[#e7e7f3] text-[#004ac6] text-sm font-semibold rounded-xl active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Ofertar</button>
+          </div>`;
+      }
+      const offers = (r.offers || []).slice(-3).reverse().map(o => {
+        const who = o.by === 'user' ? 'Usuario' : (r.driverName || 'Conductor');
+        return `<p class="py-0.5"><span class="font-semibold ${o.by === 'user' ? 'text-[#7c3aed]' : 'text-[#004ac6]'}">${who}</span> ofreció ${APP._fmtFare(o.amount)}</p>`;
+      }).join('');
       return `
         <div class="request-card animate-slide-up">
           <div class="flex items-center gap-3">
@@ -279,15 +334,51 @@ Object.assign(APP, {
               <p class="text-xs text-[#434655] truncate">${r.fromName || 'Recoger'} → ${r.toName ? r.toName.slice(0, 40) : 'Destino'}</p>
             </div>
           </div>
-          <button class="drv-accept-btn w-full mt-3 h-10 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">
-            Aceptar Viaje
-          </button>
+          <p class="text-sm font-semibold text-[#004ac6] mt-2">Oferta: ${APP._fmtFare(fare)} <span class="text-xs font-normal text-[#737686]">(${fareByUser ? 'del usuario' : 'tuya'})</span></p>
+          ${actions}
+          ${offers ? `<div class="mt-2 text-[11px] text-[#434655] bg-[#f9f9ff] rounded-lg p-2">${offers}</div>` : ''}
         </div>
       `;
     }).join('');
 
     list.querySelectorAll('.drv-accept-btn').forEach(btn => {
-      btn.addEventListener('click', () => this._driverAcceptRide(btn.dataset.rideId));
+      btn.addEventListener('click', () => this._driverAcceptOffer(btn.dataset.rideId));
+    });
+    list.querySelectorAll('.drv-counter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.request-card');
+        const input = card.querySelector('.drv-offer-input');
+        const v = parseFloat(input && input.value);
+        if (!v || v <= 0) { alert('Ingresa un monto válido.'); return; }
+        const d = this.getCurrentUser();
+        this.proposeFare(btn.dataset.rideId, 'driver', v, d.email);
+      });
+    });
+    list.querySelectorAll('.drv-reject-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = this.getCurrentUser();
+        this.declineRide(btn.dataset.rideId, d.email);
+      });
+    });
+  },
+
+  _driverAcceptOffer(rideId) {
+    const ride = this.getRides().find(r => r.id === rideId);
+    if (!ride || ride.status !== 'searching' || ride.fareBy !== 'user') {
+      this._driverLoadRequests();
+      return;
+    }
+    const me = this.getCurrentUser();
+    this.acceptFare(rideId, 'driver').then(r => {
+      if (!r || r.status !== 'accepted' || r.driverEmail !== (me && me.email)) {
+        this._driverLoadRequests();
+        return;
+      }
+      const d = APP._drv;
+      d.activeRideId = rideId;
+      this.enviarMIT('RIDE_ACCEPTED');
+      this._setDriverBadge('busy');
+      this._driverShowActiveRide(r);
     });
   },
 
@@ -349,6 +440,10 @@ Object.assign(APP, {
           <div class="min-w-0 flex-1">
             <p class="text-sm font-bold text-[#191b23]">${userName}</p>
             <p class="text-xs text-[#434655] truncate">${ride.toName ? ride.toName.slice(0, 50) : 'Destino'}</p>
+          </div>
+          <div class="flex flex-col items-end flex-shrink-0">
+            <span class="text-[10px] uppercase tracking-wide text-[#737686]">Tarifa acordada</span>
+            <span class="text-lg font-bold text-[#004ac6]">${this._fmtFare(ride.fare)}</span>
           </div>
         </div>
         <div class="flex items-center gap-3 p-3 bg-[#fef3c7] rounded-xl mb-4">

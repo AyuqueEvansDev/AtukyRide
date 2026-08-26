@@ -187,6 +187,11 @@ Object.assign(APP, {
         this._smoothMarker(p.userMarker, lat, lng);
         this._keepMarkerInView(p.map, lat, lng);
       }
+      const user = this.getCurrentUser();
+      if (user && p && p.rideId && Date.now() - T.lastDbPush > this.GPS.DB_PUSH_INTERVAL) {
+        this.updateUserLocation(user.email, lat, lng);
+        T.lastDbPush = Date.now();
+      }
     } else if (view === 'driver') {
       const d = APP._drv;
       if (d && d.map && d.marker) {
