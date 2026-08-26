@@ -595,46 +595,55 @@ Object.assign(APP, {
     const statusView = document.getElementById('pass-ride-status');
     document.getElementById('pass-ride-form').classList.add('hidden');
     statusView.classList.remove('hidden');
+    if (!ride) return;
 
-    const fare = ride ? ride.fare : null;
-    const fareBy = ride ? ride.fareBy : null;
-    const byDriver = fareBy === 'driver';
+    const fare = ride.fare;
+    const byDriver = ride.fareBy === 'driver';
     const offersHtml = this._fareOffersHtml(ride);
-    p._fareSig = `${fare}|${fareBy}|${ride ? ride.fareAgreed : false}|${ride ? ride.negotiatingWith : null}`;
+    const userLeft = this._userOffersLeft(ride);
+    const driverLeft = this._driverOffersLeft(ride);
+    const canCounter = userLeft > 0 && !ride.negotiationClosed;
+    p._fareSig = `${fare}|${ride.fareBy}|${ride.fareAgreed}|${ride.negotiatingWith}`;
+
+    const chancePill = `<span class="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#eeefff] text-[#004ac6]">Te quedan ${userLeft}</span>`;
 
     let body = '';
-    if (byDriver) {
+    if (ride.negotiationClosed) {
       body = `
-        <p class="text-sm text-[#434655] mt-1">${ride.driverName || 'El conductor'} ofrece <b class="text-[#004ac6] text-lg">${this._fmtFare(fare)}</b></p>
-        <button id="pass-accept-fare" class="w-full mt-3 h-11 bg-[#2e7d32] text-white text-sm font-semibold rounded-xl hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>
-        <div class="mt-2 flex items-center gap-2">
-          <span class="text-[#004ac6] text-sm font-semibold whitespace-nowrap">S/</span>
-          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-xl px-3 py-2 text-sm outline-none min-w-0" placeholder="Tu contraoferta"/>
-          <button id="pass-counter-btn" class="h-11 px-4 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Ofertar</button>
-        </div>`;
+        <p class="text-[11px] text-[#737686] mt-1">Sin acuerdo. Disponible para aceptar <b class="text-[#2e7d32]">${this._fmtFare(fare)}</b></p>
+        <button id="pass-accept-fare" class="w-full mt-2 h-9 bg-[#2e7d32] text-white text-xs font-semibold rounded-lg hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>`;
+    } else if (byDriver) {
+      body = `
+        <p class="text-[11px] text-[#434655] mt-1">${ride.driverName || 'El conductor'} ofrece <b class="text-[#004ac6] text-sm">${this._fmtFare(fare)}</b></p>
+        <button id="pass-accept-fare" class="w-full mt-2 h-9 bg-[#2e7d32] text-white text-xs font-semibold rounded-lg hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>
+        ${canCounter ? `
+        <div class="mt-1.5 flex items-center gap-1.5">
+          <span class="text-[#004ac6] text-xs font-semibold whitespace-nowrap">S/</span>
+          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" placeholder="Tu contraoferta"/>
+          <button id="pass-counter-btn" class="h-9 px-3 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Ofertar</button>
+        </div>` : `
+        <p class="text-[10px] text-[#737686] mt-1.5">Sin contraofertas restantes. Acepta o cancela.</p>`}
+        `;
     } else {
       body = `
-        <p class="text-sm text-[#434655] mt-1">Tu oferta: <b class="text-[#7c3aed] text-lg">${this._fmtFare(fare)}</b></p>
-        <p class="text-xs text-[#434655] mt-1">Esperando que un conductor acepte tu precio...</p>
-        <div class="mt-2 flex items-center gap-2">
-          <span class="text-[#004ac6] text-sm font-semibold whitespace-nowrap">S/</span>
-          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-xl px-3 py-2 text-sm outline-none min-w-0" placeholder="Modificar oferta"/>
-          <button id="pass-counter-btn" class="h-11 px-4 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Actualizar</button>
-        </div>`;
+        <p class="text-[11px] text-[#434655] mt-1">Tu oferta: <b class="text-[#7c3aed] text-sm">${this._fmtFare(fare)}</b> · esperando</p>
+        ${canCounter ? `
+        <div class="mt-1.5 flex items-center gap-1.5">
+          <span class="text-[#004ac6] text-xs font-semibold whitespace-nowrap">S/</span>
+          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" placeholder="Modificar"/>
+          <button id="pass-counter-btn" class="h-9 px-3 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Actualizar</button>
+        </div>` : `
+        <p class="text-[10px] text-[#737686] mt-1.5">Esperando respuesta del conductor.</p>`}
+        `;
     }
 
     statusView.innerHTML = `
-      <div class="text-center py-6 animate-slide-up">
-        <div class="inline-flex items-center justify-center w-16 h-16 bg-[#eeefff] rounded-full mb-4 animate-search-pulse">
-          <span class="material-symbols-outlined text-[#004ac6] text-[32px]" style="font-variation-settings:'FILL' 1;">handshake</span>
-        </div>
-        <p class="text-base font-semibold text-[#191b23]">Negociando el viaje</p>
+      <div class="animate-slide-up px-1">
+        <p class="text-sm font-semibold text-[#191b23] flex items-center">Negociando${chancePill}</p>
         ${body}
-        <div class="mt-3 text-left bg-[#f9f9ff] rounded-xl p-3 max-h-32 overflow-y-auto">
-          <p class="text-xs font-semibold text-[#434655] mb-1">Propuestas</p>
-          ${offersHtml}
-        </div>
-        <button id="pass-cancel-ride-btn" class="mt-4 h-11 px-5 bg-[#ffdad6] text-[#ba1a1a] text-sm font-semibold rounded-xl hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar Viaje</button>
+        <p class="text-[10px] text-[#737686] mt-1.5">Oportunidades conductor(es): <b>${driverLeft}</b></p>
+        ${offersHtml ? `<div class="mt-1.5 text-[11px] text-[#434655] bg-[#f9f9ff] rounded-lg p-2 max-h-24 overflow-y-auto">${offersHtml}</div>` : ''}
+        <button id="pass-cancel-ride-btn" class="mt-2 h-8 px-4 bg-[#ffdad6] text-[#ba1a1a] text-xs font-semibold rounded-lg hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar</button>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = this.UI.STATUS_SEARCHING;
@@ -650,18 +659,18 @@ Object.assign(APP, {
     if (counterBtn) counterBtn.addEventListener('click', () => {
       const v = parseFloat(document.getElementById('pass-counter-input').value);
       if (!v || v <= 0) { alert('Ingresa un monto válido.'); return; }
-      this.proposeFare(p.rideId, 'user', v, this.getCurrentUser().email);
+      const res = this.proposeFare(p.rideId, 'user', v, this.getCurrentUser().email);
+      if (!res) { alert('Ya no puedes contraofertar más en este viaje.'); this._passengerShowSearching(); }
     });
   },
 
   _fareOffersHtml(ride) {
-    if (!ride || !ride.offers || !ride.offers.length) {
-      return '<p class="text-xs text-[#737686]">Aún no hay propuestas.</p>';
-    }
-    return ride.offers.slice().reverse().map(o => {
+    if (!ride || !ride.offers || !ride.offers.length) return '';
+    return ride.offers.slice(-4).reverse().map(o => {
+      if (o.by === 'system') return `<p class="text-[10px] text-[#737686] py-0.5 italic">${o.note || ''}</p>`;
       const who = o.by === 'user' ? 'Tú' : (ride.driverName || 'Conductor');
       const cls = o.by === 'user' ? 'text-[#7c3aed]' : 'text-[#004ac6]';
-      return `<p class="text-xs text-[#434655] py-0.5"><span class="font-semibold ${cls}">${who}</span> ofreció ${this._fmtFare(o.amount)}</p>`;
+      return `<p class="text-[11px] text-[#434655] py-0.5"><span class="font-semibold ${cls}">${who}</span> ofreció ${this._fmtFare(o.amount)}</p>`;
     }).join('');
   },
 

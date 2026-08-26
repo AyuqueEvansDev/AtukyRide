@@ -8,6 +8,11 @@ Object.assign(APP, {
 
   PRICING: { min: 2, perKm: 2 },
 
+  /* Límites de negociación: cada parte puede contraofertar a lo sumo
+     MAX_COUNTERS veces (el usuario además tiene su propuesta inicial).
+     Esto evita ciclos infinitos de ofertas y contraofertas. */
+  NEGOTIATION: { MAX_COUNTERS: 1 },
+
   GPS: {
     ACCURACY_ACCEPT: 40,
     WATCH_TIMEOUT: 15000,
