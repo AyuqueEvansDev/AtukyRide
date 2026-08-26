@@ -441,20 +441,15 @@ Object.assign(APP, {
     const user = this.getCurrentUser();
     if (!user) return;
 
-    const offerInput = document.getElementById('pass-offer-input');
-    let offer = parseFloat(offerInput && offerInput.value);
-    if (!offer || offer <= 0) {
-      offer = this._fare(p.trip.dist || 0) || this.PRICING.min;
-    }
+    const fare = this._fare(p.trip.dist || 0) || this.PRICING.min;
 
     const rides = this.getRides();
-    const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords);
+    const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords, fare);
     ride.status = 'searching';
     p.rideId = ride.id;
     p.notifiedStatus = 'searching';
     p._fareSig = null;
     this.saveRides(rides);
-    this.proposeFare(ride.id, 'user', offer, user.email);
     this._set(this.ACTIVE_RIDE_KEY, { rideId: ride.id });
     document.getElementById('pass-ride-form').classList.add('hidden');
     this._passengerShowSearching();
@@ -499,8 +494,6 @@ Object.assign(APP, {
     document.getElementById('pass-dist-value').textContent = this._fmtDist(distM);
     document.getElementById('pass-time-value').textContent = this._fmtTime(durSec);
     document.getElementById('pass-fare-value').textContent = this._fmtFare(fare);
-    const offerInput = document.getElementById('pass-offer-input');
-    if (offerInput && !offerInput.value) offerInput.value = fare.toFixed(2);
     document.getElementById('pass-route-info').classList.remove('hidden');
   },
 
@@ -520,9 +513,7 @@ Object.assign(APP, {
     if (!ride) return;
 
     if (ride.status === 'searching') {
-      const sig = `${ride.fare}|${ride.fareBy}|${ride.fareAgreed}|${ride.negotiatingWith}`;
-      if (p._fareSig !== sig) {
-        p._fareSig = sig;
+      if (p.notifiedStatus !== 'searching') {
         p.notifiedStatus = 'searching';
         this._passengerShowSearching();
       }
@@ -598,80 +589,24 @@ Object.assign(APP, {
     if (!ride) return;
 
     const fare = ride.fare;
-    const byDriver = ride.fareBy === 'driver';
-    const offersHtml = this._fareOffersHtml(ride);
-    const userLeft = this._userOffersLeft(ride);
-    const driverLeft = this._driverOffersLeft(ride);
-    const canCounter = userLeft > 0 && !ride.negotiationClosed;
-    p._fareSig = `${fare}|${ride.fareBy}|${ride.fareAgreed}|${ride.negotiatingWith}`;
-
-    const chancePill = `<span class="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#eeefff] text-[#004ac6]">Te quedan ${userLeft}</span>`;
-
-    let body = '';
-    if (ride.negotiationClosed) {
-      body = `
-        <p class="text-[11px] text-[#737686] mt-1">Sin acuerdo. Disponible para aceptar <b class="text-[#2e7d32]">${this._fmtFare(fare)}</b></p>
-        <button id="pass-accept-fare" class="w-full mt-2 h-9 bg-[#2e7d32] text-white text-xs font-semibold rounded-lg hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>`;
-    } else if (byDriver) {
-      body = `
-        <p class="text-[11px] text-[#434655] mt-1">${ride.driverName || 'El conductor'} ofrece <b class="text-[#004ac6] text-sm">${this._fmtFare(fare)}</b></p>
-        <button id="pass-accept-fare" class="w-full mt-2 h-9 bg-[#2e7d32] text-white text-xs font-semibold rounded-lg hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer">Aceptar ${this._fmtFare(fare)}</button>
-        ${canCounter ? `
-        <div class="mt-1.5 flex items-center gap-1.5">
-          <span class="text-[#004ac6] text-xs font-semibold whitespace-nowrap">S/</span>
-          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" placeholder="Tu contraoferta"/>
-          <button id="pass-counter-btn" class="h-9 px-3 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Ofertar</button>
-        </div>` : `
-        <p class="text-[10px] text-[#737686] mt-1.5">Sin contraofertas restantes. Acepta o cancela.</p>`}
-        `;
-    } else {
-      body = `
-        <p class="text-[11px] text-[#434655] mt-1">Tu oferta: <b class="text-[#7c3aed] text-sm">${this._fmtFare(fare)}</b> · esperando</p>
-        ${canCounter ? `
-        <div class="mt-1.5 flex items-center gap-1.5">
-          <span class="text-[#004ac6] text-xs font-semibold whitespace-nowrap">S/</span>
-          <input id="pass-counter-input" type="number" min="1" step="0.5" class="flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" placeholder="Modificar"/>
-          <button id="pass-counter-btn" class="h-9 px-3 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">Actualizar</button>
-        </div>` : `
-        <p class="text-[10px] text-[#737686] mt-1.5">Esperando respuesta del conductor.</p>`}
-        `;
-    }
-
     statusView.innerHTML = `
-      <div class="animate-slide-up px-1">
-        <p class="text-sm font-semibold text-[#191b23] flex items-center">Negociando${chancePill}</p>
-        ${body}
-        <p class="text-[10px] text-[#737686] mt-1.5">Oportunidades conductor(es): <b>${driverLeft}</b></p>
-        ${offersHtml ? `<div class="mt-1.5 text-[11px] text-[#434655] bg-[#f9f9ff] rounded-lg p-2 max-h-24 overflow-y-auto">${offersHtml}</div>` : ''}
-        <button id="pass-cancel-ride-btn" class="mt-2 h-8 px-4 bg-[#ffdad6] text-[#ba1a1a] text-xs font-semibold rounded-lg hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar</button>
+      <div class="text-center py-4 animate-slide-up">
+        <div class="inline-flex items-center justify-center w-14 h-14 bg-[#eeefff] rounded-full mb-3 animate-search-pulse">
+          <span class="material-symbols-outlined text-[#004ac6] text-[28px]" style="font-variation-settings:'FILL' 1;">search</span>
+        </div>
+        <p class="text-sm font-semibold text-[#191b23]">Buscando conductor</p>
+        <p class="text-[11px] text-[#737686] mt-0.5">Conductores cerca de ti recibirán tu solicitud</p>
+        <div class="mt-3 inline-flex items-center gap-2 bg-[#eeefff] rounded-lg px-3 py-1.5">
+          <span class="text-[11px] text-[#434655] font-medium">Tarifa</span>
+          <b class="text-sm text-[#004ac6]">${this._fmtFare(fare)}</b>
+        </div>
+        <div class="mt-3">
+          <button id="pass-cancel-ride-btn" class="h-9 px-5 bg-[#ffdad6] text-[#ba1a1a] text-xs font-semibold rounded-lg hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar</button>
+        </div>
       </div>
     `;
     document.getElementById('pass-status-text').textContent = this.UI.STATUS_SEARCHING;
     this._attachPassengerCancelBtn();
-
-    const acceptBtn = document.getElementById('pass-accept-fare');
-    if (acceptBtn) acceptBtn.addEventListener('click', () => {
-      this.acceptFare(p.rideId, 'user').then(r => {
-        if (r && r.status === 'accepted') { p.notifiedStatus = 'accepted'; this._passengerCheckRideStatus(r); }
-      });
-    });
-    const counterBtn = document.getElementById('pass-counter-btn');
-    if (counterBtn) counterBtn.addEventListener('click', () => {
-      const v = parseFloat(document.getElementById('pass-counter-input').value);
-      if (!v || v <= 0) { alert('Ingresa un monto válido.'); return; }
-      const res = this.proposeFare(p.rideId, 'user', v, this.getCurrentUser().email);
-      if (!res) { alert('Ya no puedes contraofertar más en este viaje.'); this._passengerShowSearching(); }
-    });
-  },
-
-  _fareOffersHtml(ride) {
-    if (!ride || !ride.offers || !ride.offers.length) return '';
-    return ride.offers.slice(-4).reverse().map(o => {
-      if (o.by === 'system') return `<p class="text-[10px] text-[#737686] py-0.5 italic">${o.note || ''}</p>`;
-      const who = o.by === 'user' ? 'Tú' : (ride.driverName || 'Conductor');
-      const cls = o.by === 'user' ? 'text-[#7c3aed]' : 'text-[#004ac6]';
-      return `<p class="text-[11px] text-[#434655] py-0.5"><span class="font-semibold ${cls}">${who}</span> ofreció ${this._fmtFare(o.amount)}</p>`;
-    }).join('');
   },
 
   _attachPassengerCancelBtn() {

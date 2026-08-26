@@ -300,41 +300,6 @@ Object.assign(APP, {
     list.innerHTML = rides.map(r => {
       const userName = r.userName || 'Usuario';
       const fare = r.fare;
-      const fareByUser = r.fareBy === 'user';
-      const isMine = r.negotiatingWith === (driver && driver.email);
-      const driverLeft = this._driverOffersLeft(r);
-      const canCounter = driverLeft > 0 && !r.negotiationClosed;
-      const leftPill = `<span class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#eeefff] text-[#004ac6]">Te quedan ${driverLeft}</span>`;
-      let actions = '';
-      if (r.negotiationClosed) {
-        actions = `
-          <button class="drv-accept-btn w-full mt-2 h-9 bg-[#2e7d32] text-white text-xs font-semibold rounded-lg hover:bg-[#1b5e20] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
-          <button class="drv-reject-btn mt-1.5 w-full text-[10px] text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>`;
-      } else if (fareByUser) {
-        actions = `
-          <button class="drv-accept-btn w-full mt-2 h-9 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
-          ${canCounter ? `
-          <div class="mt-1.5 flex items-center gap-1.5">
-            <span class="text-[#004ac6] text-xs font-semibold">S/</span>
-            <input class="drv-offer-input flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" data-ride-id="${r.id}" placeholder="Contraofertar"/>
-            <button class="drv-counter-btn h-9 px-3 bg-[#e7e7f3] text-[#004ac6] text-xs font-semibold rounded-lg active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Ofertar</button>
-          </div>` : `<p class="text-[10px] text-[#737686] mt-1.5">Sin contraofertas restantes.</p>`}
-          <button class="drv-reject-btn mt-1.5 w-full text-[10px] text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>`;
-      } else if (isMine) {
-        actions = `
-          <p class="text-[11px] text-[#434655] mt-1.5">Esperando respuesta del usuario (${APP._fmtFare(fare)})</p>
-          ${canCounter ? `
-          <div class="mt-1.5 flex items-center gap-1.5">
-            <span class="text-[#004ac6] text-xs font-semibold">S/</span>
-            <input class="drv-offer-input flex-1 bg-white border border-[#c3c6d7] rounded-lg px-2 py-1.5 text-xs outline-none min-w-0" data-ride-id="${r.id}" placeholder="Modificar mi oferta"/>
-            <button class="drv-counter-btn h-9 px-3 bg-[#e7e7f3] text-[#004ac6] text-xs font-semibold rounded-lg active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Ofertar</button>
-          </div>` : `<p class="text-[10px] text-[#737686] mt-1.5">Sin contraofertas restantes.</p>`}`;
-      }
-      const offers = (r.offers || []).slice(-3).reverse().map(o => {
-        if (o.by === 'system') return `<p class="py-0.5 text-[10px] italic text-[#737686]">${o.note || ''}</p>`;
-        const who = o.by === 'user' ? 'Usuario' : (r.driverName || 'Conductor');
-        return `<p class="py-0.5"><span class="font-semibold ${o.by === 'user' ? 'text-[#7c3aed]' : 'text-[#004ac6]'}">${who}</span> ofreció ${APP._fmtFare(o.amount)}</p>`;
-      }).join('');
       return `
         <div class="request-card animate-slide-up">
           <div class="flex items-center gap-2.5">
@@ -343,28 +308,16 @@ Object.assign(APP, {
               <p class="text-xs font-semibold text-[#191b23]">${userName}</p>
               <p class="text-[10px] text-[#434655] truncate">${r.fromName || 'Recoger'} → ${(r.toName || 'Destino').slice(0, 36)}</p>
             </div>
-            ${leftPill}
+            <span class="text-sm font-semibold text-[#004ac6] whitespace-nowrap">${APP._fmtFare(fare)}</span>
           </div>
-          <p class="text-xs font-semibold text-[#004ac6] mt-1.5">Oferta: ${APP._fmtFare(fare)} <span class="text-[10px] font-normal text-[#737686]">(${fareByUser ? 'del usuario' : 'tuya'})</span></p>
-          ${actions}
-          ${offers ? `<div class="mt-1.5 text-[11px] text-[#434655] bg-[#f9f9ff] rounded-lg p-2">${offers}</div>` : ''}
+          <button class="drv-accept-btn w-full mt-2 h-9 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
+          <button class="drv-reject-btn mt-1.5 w-full text-[10px] text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>
         </div>
       `;
     }).join('');
 
     list.querySelectorAll('.drv-accept-btn').forEach(btn => {
       btn.addEventListener('click', () => this._driverAcceptOffer(btn.dataset.rideId));
-    });
-    list.querySelectorAll('.drv-counter-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const card = btn.closest('.request-card');
-        const input = card.querySelector('.drv-offer-input');
-        const v = parseFloat(input && input.value);
-        if (!v || v <= 0) { alert('Ingresa un monto válido.'); return; }
-        const d = this.getCurrentUser();
-        const res = this.proposeFare(btn.dataset.rideId, 'driver', v, d.email);
-        if (!res) { alert('Ya no puedes contraofertar más en este viaje.'); this._driverLoadRequests(); }
-      });
     });
     list.querySelectorAll('.drv-reject-btn').forEach(btn => {
       btn.addEventListener('click', () => {

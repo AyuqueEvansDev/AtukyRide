@@ -120,7 +120,7 @@ Object.assign(APP, {
     }
   },
 
-  createRide(userEmail, fromName, toName, fromCoords, toCoords) {
+  createRide(userEmail, fromName, toName, fromCoords, toCoords, fare) {
     const user = this.getCurrentUser();
     const rides = this.getRides();
     const ride = {
@@ -137,14 +137,10 @@ Object.assign(APP, {
       startedAt: null,
       completedAt: null,
       driverLocation: null,
-      fare: null,
-      fareBy: null,
+      fare: typeof fare === 'number' ? fare : null,
+      fareBy: 'user',
       fareAgreed: false,
-      negotiatingWith: null,
-      declinedBy: [],
-      offers: [],
-      counters: { user: 0, driver: 0 },
-      negotiationClosed: false
+      declinedBy: []
     };
     rides.push(ride);
     this.saveRides(rides);
@@ -219,84 +215,10 @@ Object.assign(APP, {
   getPendingRidesForDrivers(email) {
     return this.getRides().filter(r =>
       r.status === 'searching' &&
-      (!r.negotiatingWith || r.negotiatingWith === email) &&
       (!email || !(r.declinedBy || []).includes(email))
     );
   },
 
-  /* Contadores de contraofertas: el usuario tiene 1 propuesta inicial +
-     MAX_COUNTERS contraofertas; los conductores (en conjunto) tienen
-     MAX_COUNTERS contraofertas. Esto acota el total de idas y vueltas y
-     evita ciclos infinitos de negociación. */
-  _negMaxCounters() {
-    return (this.NEGOTIATION && this.NEGOTIATION.MAX_COUNTERS) || 1;
-  },
-
-  _userOfferCount(r) {
-    return (r.offers || []).filter(o => o.by === 'user').length;
-  },
-
-  _driverOfferCount(r) {
-    return (r.offers || []).filter(o => o.by === 'driver').length;
-  },
-
-  _userOffersLeft(r) {
-    return (this._negMaxCounters() + 1) - this._userOfferCount(r);
-  },
-
-  _driverOffersLeft(r) {
-    return this._negMaxCounters() - this._driverOfferCount(r);
-  },
-
-  proposeFare(rideId, by, amount, email) {
-    const rides = this.getRides();
-    const r = rides.find(x => x.id === rideId);
-    if (!r || r.status !== 'searching' || r.fareAgreed) return null;
-    amount = Math.max(0, Number(amount) || 0);
-    if (!amount) return null;
-
-    const max = this._negMaxCounters();
-    const userOffers = this._userOfferCount(r);
-    const driverOffers = this._driverOfferCount(r);
-
-    if (by === 'user' && userOffers >= max + 1) return null;
-    if (by === 'driver' && driverOffers >= max) return null;
-
-    r.fare = amount;
-    r.fareBy = by;
-    r.fareAgreed = false;
-    r.negotiationClosed = false;
-    if (by === 'driver') r.negotiatingWith = email;
-    r.counters = { user: userOffers + (by === 'user' ? 1 : 0), driver: driverOffers + (by === 'driver' ? 1 : 0) };
-    r.offers = r.offers || [];
-    r.offers.push({ by, amount, at: Date.now() });
-    if (r.offers.length > 30) r.offers = r.offers.slice(-30);
-
-    this._maybeEndNegotiation(r);
-    this.saveRides(rides);
-    return r;
-  },
-
-  /* Si la parte que debe responder ya no tiene contraofertas disponibles y
-     no hay acuerdo, la negociación termina automáticamente y el viaje queda
-     disponible para que otro conductor acepte el monto en pie. */
-  _maybeEndNegotiation(r) {
-    if (r.fareAgreed || r.status !== 'searching') return;
-    const lastBy = r.offers && r.offers.length ? r.offers[r.offers.length - 1].by : null;
-    const respondent = lastBy === 'user' ? 'driver' : 'user';
-    const respondentLeft = respondent === 'driver' ? this._driverOffersLeft(r) : this._userOffersLeft(r);
-    if (respondentLeft <= 0) {
-      this._reopenRide(r);
-    }
-  },
-
-  _reopenRide(r) {
-    r.negotiationClosed = true;
-    r.negotiatingWith = null;
-    r.fareBy = 'user';
-    r.offers = r.offers || [];
-    r.offers.push({ by: 'system', note: 'Negociación finalizada sin acuerdo. Disponible para aceptar.', at: Date.now() });
-  },
 
   _claimRide(rideId, email) {
     return new Promise((resolve) => {
@@ -321,14 +243,9 @@ Object.assign(APP, {
       const rides = this.getRides();
       const r = rides.find(x => x.id === rideId);
       if (!r || r.status !== 'searching' || r.fareAgreed) { resolve(r); return; }
-      let driverEmail = null;
-      if (by === 'driver') {
-        const me = this.getCurrentUser();
-        if (!me) { resolve(null); return; }
-        driverEmail = r.fareBy === 'user' ? me.email : (r.negotiatingWith || me.email);
-      } else {
-        driverEmail = r.negotiatingWith;
-      }
+      const me = this.getCurrentUser();
+      if (!me) { resolve(null); return; }
+      const driverEmail = by === 'driver' ? me.email : (r.driverEmail || me.email);
       if (!driverEmail) { resolve(null); return; }
 
       const finalize = () => {
@@ -363,12 +280,6 @@ Object.assign(APP, {
     if (!r) return;
     r.declinedBy = r.declinedBy || [];
     if (!r.declinedBy.includes(email)) r.declinedBy.push(email);
-    if (r.negotiatingWith === email) {
-      r.negotiatingWith = null;
-      r.fareBy = 'user';
-      r.offers = r.offers || [];
-      r.offers.push({ by: 'system', note: 'Conductor rechazó. Disponible para otro conductor.', at: Date.now() });
-    }
     this.saveRides(rides);
   }
 });

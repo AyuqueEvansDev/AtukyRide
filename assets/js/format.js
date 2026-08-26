@@ -14,9 +14,9 @@ Object.assign(APP, {
 
   _fare(distM) {
     const km = distM / 1000;
-    const raw = this.PRICING.perKm * km;
-    const price = Math.max(this.PRICING.min, raw);
-    return Math.round(price * 10) / 10;
+    let price = this.PRICING.min + this.PRICING.perKm * km;
+    price = Math.max(this.PRICING.min, Math.min(this.PRICING.max, price));
+    return Math.round(price * 100) / 100;
   },
 
   _fmtFare(fare) {
