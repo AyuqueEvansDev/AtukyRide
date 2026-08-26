@@ -57,6 +57,12 @@ Object.assign(APP, {
         this._onRidesChanged();
       },
       err => {
+        /* Si la lectura es rechazada por falta de autenticación (las reglas
+           de Firestore exigen auth), liberamos el flag para poder re-conectar
+           la escucha en cuanto Firebase Auth esté listo (ver _setupRealtimeAuth). */
+        if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated' || err.code === 'unknown')) {
+          this._ridesListenerAttached = false;
+        }
         console.error('[AtukyRide] Error al escuchar viajes en Firestore (revisa las reglas de seguridad):', err && err.message ? err.message : err);
       }
     );
@@ -72,14 +78,18 @@ Object.assign(APP, {
       const prevId = d.activeRideId;
       if (user) {
         const active = this.getActiveRideForDriver(user.email);
-        d.activeRideId = active ? active.id : null;
+        /* Solo adoptamos la vista del servidor cuando este confirma un viaje
+           activo. Si el snapshot aún no incluye el viaje que acabamos de
+           aceptar/crear (propagación en curso), conservamos el id local para
+           no perder el estado ni resetear la interfaz por un instante. */
+        if (active) d.activeRideId = active.id;
       }
       const ride = d.activeRideId
         ? this.getRides().find(r => r.id === d.activeRideId)
         : (prevId ? this.getRides().find(r => r.id === prevId) : null);
       if (ride) {
         this._driverCheckActiveRide(ride.id);
-      } else if (d.available) {
+      } else if (d.available && !d.activeRideId) {
         this._driverLoadRequests();
       }
       this._driverNotifyUserCancellation(prevPending);
@@ -90,16 +100,20 @@ Object.assign(APP, {
       const prevId = p.rideId;
       if (user) {
         const active = this.getActiveRideForUser(user.email);
-        p.rideId = active ? active.id : null;
+        /* Igual que en conductor: mantenemos el id local mientras el servidor
+           no confirme el viaje, para evitar resets falsos durante la
+           sincronización inicial del snapshot. */
+        if (active) p.rideId = active.id;
       }
       const ride = p.rideId
         ? this.getRides().find(r => r.id === p.rideId)
         : (prevId ? this.getRides().find(r => r.id === prevId) : null);
       if (ride) {
         this._passengerCheckRideStatus(ride);
-      } else if (prevId) {
-        this._passengerResetUI();
       }
+      /* No resetear aquí ante la ausencia momentánea del viaje en el cache:
+         la finalización/cancelación ya limpia p.rideId y resetea la UI cuando
+         el snapshot trae el estado terminal confirmado. */
       this._passengerUpdateDriverMarkers();
     }
   },

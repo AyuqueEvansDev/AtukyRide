@@ -66,6 +66,9 @@ Object.assign(APP, {
         this._onUsersChanged();
       },
       err => {
+        if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated' || err.code === 'unknown')) {
+          this._usersListenerAttached = false;
+        }
         if (err && err.code === 'permission-denied') {
           console.warn('Firestore: revisa las reglas de seguridad (se requiere auth).');
         }

@@ -79,6 +79,7 @@ Object.assign(APP, {
       this._upsertUser(user);
       this.saveSession(email, role, uid);
       this.enviarMIT('REGISTER_OK');
+      this.ensureRealtime();
       return { success: true, user };
     } catch (e) {
       this.enviarMIT('REGISTER_ERROR');
@@ -110,6 +111,7 @@ Object.assign(APP, {
       this.saveSession(email, user.role, uid);
       const roleLabel = user.role === 'driver' ? 'driver' : 'passenger';
       this.enviarMIT('LOGIN_OK|' + roleLabel);
+      this.ensureRealtime();
       return { success: true, user };
     } catch (e) {
       this.enviarMIT('LOGIN_ERROR');
