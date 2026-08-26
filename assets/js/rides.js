@@ -78,6 +78,7 @@ Object.assign(APP, {
       } else if (prevId) {
         this._passengerResetUI();
       }
+      this._passengerUpdateDriverMarkers();
     }
   },
 

@@ -93,6 +93,7 @@ Object.assign(APP, {
     if (view === 'passenger') {
       const p = APP._pass;
       if (p && !p.map) this._passengerGetLocation();
+      if (p && p.map) this._passengerUpdateDriverMarkers();
     }
   },
 

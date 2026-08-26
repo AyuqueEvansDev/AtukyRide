@@ -22,7 +22,8 @@ Object.assign(APP, {
     TILE_URL: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     MAX_ZOOM: 19,
     COLORS: {
-      user: '#004ac6',
+      driver: '#004ac6',
+      passenger: '#7c3aed',
       start: '#2e7d32',
       dest: '#bc4800',
       route: '#004ac6'

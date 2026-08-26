@@ -1,6 +1,7 @@
 Object.assign(APP, {
   _pass: {
     map: null, userMarker: null, routeLine: null, destMarker: null, startMarker: null,
+    driverMarkers: {},
     userCoords: null, destCoords: null, destName: '',
     rideId: null, notifiedStatus: null,
     trip: { dist: 0, fare: null }
@@ -135,6 +136,7 @@ Object.assign(APP, {
       if (p.userMarker) p.userMarker.setLatLng([lat, lng]);
       setTimeout(() => p.map.invalidateSize(), 50);
       this._passengerResumeAfterMapReady();
+      this._passengerUpdateDriverMarkers();
       return;
     }
 
@@ -151,12 +153,64 @@ Object.assign(APP, {
     });
     p.map.getContainer().style.cursor = 'crosshair';
 
-    p.userMarker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 22) }).addTo(p.map).bindPopup('Estás aquí').openPopup();
+    p.userMarker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.passenger, 18) }).addTo(p.map).bindPopup('Estás aquí').openPopup();
     p.userCoords = [lat, lng];
     document.getElementById('pass-status-bar').classList.remove('hidden');
     document.getElementById('pass-status-text').textContent = this.UI.TEXT_MAP_HINT;
     setTimeout(() => p.map.invalidateSize(), 100);
     this._passengerResumeAfterMapReady();
+    this._passengerUpdateDriverMarkers();
+  },
+
+  _passengerUpdateDriverMarkers() {
+    const p = APP._pass;
+    if (!p.map) return;
+
+    const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
+    const show = !ride || ride.status === 'searching';
+    if (!show) {
+      Object.values(p.driverMarkers).forEach(m => p.map.removeLayer(m));
+      p.driverMarkers = {};
+      const countEl = document.getElementById('pass-avail-count');
+      if (countEl) countEl.classList.add('hidden');
+      return;
+    }
+
+    const drivers = this.getUsers().filter(u =>
+      u && u.role === 'driver' && u.available !== false &&
+      u.location && u.location.lat && u.location.lng
+    );
+
+    const present = {};
+    drivers.forEach(d => {
+      present[d.email] = true;
+      const pos = [d.location.lat, d.location.lng];
+      if (p.driverMarkers[d.email]) {
+        p.driverMarkers[d.email].setLatLng(pos);
+      } else {
+        p.driverMarkers[d.email] = L.marker(pos, {
+          icon: this._driverIcon(this.MAP.COLORS.driver, 22),
+          zIndexOffset: -100
+        }).addTo(p.map).bindPopup(d.name ? 'Conductor disponible: ' + d.name : 'Conductor disponible');
+      }
+    });
+
+    Object.keys(p.driverMarkers).forEach(email => {
+      if (!present[email]) {
+        p.map.removeLayer(p.driverMarkers[email]);
+        delete p.driverMarkers[email];
+      }
+    });
+
+    const countEl = document.getElementById('pass-avail-count');
+    if (countEl) {
+      if (drivers.length > 0) {
+        countEl.textContent = drivers.length;
+        countEl.classList.remove('hidden');
+      } else {
+        countEl.classList.add('hidden');
+      }
+    }
   },
 
   _passengerGetLocation() {

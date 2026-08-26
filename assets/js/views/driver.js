@@ -247,7 +247,7 @@ Object.assign(APP, {
     }
 
     d.map = this._createMap('map-driver', [lat, lng], w < 640 ? 17 : 18);
-    d.marker = L.marker([lat, lng], { icon: this._dotIcon(this.MAP.COLORS.user, 22) })
+    d.marker = L.marker([lat, lng], { icon: this._driverIcon(this.MAP.COLORS.driver, 30) })
       .addTo(d.map).bindPopup('Tu ubicación').openPopup();
     this.updateDriverLocation(driver.email, lat, lng);
     document.getElementById('drv-status-bar').classList.remove('hidden');
