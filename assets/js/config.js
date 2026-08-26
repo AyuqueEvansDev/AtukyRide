@@ -34,7 +34,7 @@ Object.assign(APP, {
      viewbox = minlon,maxlat,maxlon,minlat (área amplia centrada en Puquio). */
   PLACES: {
     COUNTRY: 'pe',
-    VIEWBOX: '-74.26,-14.31,-73.97,-14.56',
+    VIEWBOX: '-74.32,-14.26,-73.90,-14.62',
     FOCUS: 'Puquio, Lucanas, Ayacucho, Perú'
   },
 
@@ -45,7 +45,7 @@ Object.assign(APP, {
     lng: -74.1167,
     name: 'Puquio, Lucanas, Ayacucho, Perú',
     zoom: 16,
-    radiusM: 8000
+    radiusM: 15000
   },
 
   UI: {

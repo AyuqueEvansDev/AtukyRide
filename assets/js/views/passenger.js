@@ -416,20 +416,35 @@ Object.assign(APP, {
   _passengerSelectDest(lat, lng) {
     const p = APP._pass;
     if (p.rideId) return;
-    if (!this._inPuquio({ lat: lat, lon: lng })) {
-      alert('Solo se permiten ubicaciones dentro de Puquio.');
-      return;
+    const accept = (name) => {
+      this._passengerShowRoute(lat, lng, name || 'Destino seleccionado');
+      if (name) {
+        p.destName = name;
+        if (p.destMarker) p.destMarker.setPopupContent(name).openPopup();
+      } else {
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
+          .then(r => r.json())
+          .then(d => {
+            if (d && d.display_name && p.destCoords && p.destCoords[0] === lat && p.destCoords[1] === lng) {
+              p.destName = d.display_name;
+              if (p.destMarker) p.destMarker.setPopupContent(d.display_name).openPopup();
+            }
+          })
+          .catch(() => {});
+      }
+    };
+    if (this._inPuquio({ lat: lat, lon: lng })) {
+      accept();
+    } else {
+      fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
+        .then(r => r.json())
+        .then(d => {
+          const n = this._normalizeText((d && d.display_name) || '');
+          if (n.includes('puquio')) accept(d.display_name);
+          else alert('Solo se permiten ubicaciones dentro de Puquio.');
+        })
+        .catch(() => alert('No se pudo verificar la ubicación. Inténtalo de nuevo.'));
     }
-    this._passengerShowRoute(lat, lng, 'Destino seleccionado');
-    fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
-      .then(r => r.json())
-      .then(d => {
-        if (d && d.display_name && p.destCoords && p.destCoords[0] === lat && p.destCoords[1] === lng) {
-          p.destName = d.display_name;
-          if (p.destMarker) p.destMarker.setPopupContent(d.display_name).openPopup();
-        }
-      })
-      .catch(() => {});
   },
 
   _passengerAddStartMarker(lat, lng, name) {
@@ -442,13 +457,28 @@ Object.assign(APP, {
   _passengerRequestRide() {
     const p = APP._pass;
     if (!p.destCoords || !p.userCoords) return;
-    if (!this._inPuquio({ lat: p.userCoords[0], lon: p.userCoords[1] })) {
-      alert('Tu ubicación actual está fuera de Puquio. La aplicación solo funciona en Puquio.');
-      return;
-    }
     const user = this.getCurrentUser();
     if (!user) return;
+    const coords = p.userCoords;
+    if (this._inPuquio({ lat: coords[0], lon: coords[1] })) {
+      this._doRequestRide(user);
+      return;
+    }
+    fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords[0]}&lon=${coords[1]}`)
+      .then(r => r.json())
+      .then(d => {
+        const n = this._normalizeText((d && d.display_name) || '');
+        if (n.includes('puquio') || this._inPuquio({ lat: coords[0], lon: coords[1] })) {
+          this._doRequestRide(user);
+        } else {
+          alert('Tu ubicación actual está fuera de Puquio. La aplicación solo funciona en Puquio.');
+        }
+      })
+      .catch(() => alert('No se pudo verificar tu ubicación. Inténtalo de nuevo.'));
+  },
 
+  _doRequestRide(user) {
+    const p = APP._pass;
     const fare = this.PRICING.flat;
 
     const rides = this.getRides();
