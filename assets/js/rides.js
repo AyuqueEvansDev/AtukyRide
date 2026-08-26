@@ -280,6 +280,16 @@ Object.assign(APP, {
     if (!r) return;
     r.declinedBy = r.declinedBy || [];
     if (!r.declinedBy.includes(email)) r.declinedBy.push(email);
+    r.lastDecline = { by: email, at: Date.now() };
+    this.saveRides(rides);
+  },
+
+  rerequestRide(rideId) {
+    const rides = this.getRides();
+    const r = rides.find(x => x.id === rideId);
+    if (!r) return;
+    r.declinedBy = [];
+    r.lastDecline = null;
     this.saveRides(rides);
   }
 });

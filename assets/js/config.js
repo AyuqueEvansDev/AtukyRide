@@ -6,7 +6,7 @@ Object.assign(APP, {
   RIDES_KEY: 'chasquimoto_rides',
   ACTIVE_RIDE_KEY: 'chasquimoto_active_ride',
 
-  PRICING: { min: 2, perKm: 2, max: 3 },
+  PRICING: { min: 2, perKm: 2 },
 
   GPS: {
     ACCURACY_ACCEPT: 40,

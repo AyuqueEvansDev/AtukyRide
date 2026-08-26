@@ -206,12 +206,6 @@ Object.assign(APP, {
     }
   },
 
-  _showGpsState(state, opts) {
-    this._gps.state = state;
-    if (state === 'permission') this._requestMITPermission();
-    this._startGpsRetry();
-  },
-
   _startGpsRetry() {
     this._stopGpsRetry();
     this._gps.retryId = setInterval(() => {

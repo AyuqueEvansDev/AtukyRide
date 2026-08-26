@@ -348,37 +348,6 @@ Object.assign(APP, {
     });
   },
 
-  _driverAcceptRide(rideId) {
-    const d = APP._drv;
-    const ride = this.getRides().find(r => r.id === rideId);
-    if (!ride || ride.status !== 'searching') {
-      this._driverLoadRequests();
-      return;
-    }
-
-    const rides = this.getRides();
-    const r = rides.find(x => x.id === rideId);
-    if (!r) return;
-
-    const driver = this.getCurrentUser();
-    if (!driver) return;
-
-    r.driverEmail = driver.email;
-    r.driverName = driver.name;
-    r.driverCar = driver.car || { color: '', model: '', plate: '' };
-    r.driverRating = driver.rating || 5.0;
-    r.driverRides = driver.rides || 0;
-    r.status = 'accepted';
-    r.acceptedAt = Date.now();
-    this.saveRides(rides);
-    this.setDriverAvailable(driver.email, false);
-    d.activeRideId = rideId;
-    this.enviarMIT('RIDE_ACCEPTED');
-
-    this._setDriverBadge('busy');
-    this._driverShowActiveRide(r);
-  },
-
   _driverShowActiveRide(ride) {
     const userName = ride.userName || 'Usuario';
 

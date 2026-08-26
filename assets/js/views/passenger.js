@@ -513,9 +513,10 @@ Object.assign(APP, {
     if (!ride) return;
 
     if (ride.status === 'searching') {
-      if (p.notifiedStatus !== 'searching') {
+      const newReject = ride.lastDecline && ride.lastDecline.at !== p._rejectShownAt;
+      if (p.notifiedStatus !== 'searching' || newReject) {
         p.notifiedStatus = 'searching';
-        this._passengerShowSearching();
+        this._passengerShowSearching(ride);
       }
       return;
     }
@@ -580,15 +581,29 @@ Object.assign(APP, {
     this._remove(this.ACTIVE_RIDE_KEY);
   },
 
-  _passengerShowSearching() {
+  _passengerShowSearching(rideArg) {
     const p = APP._pass;
-    const ride = p.rideId ? this.getRides().find(r => r.id === p.rideId) : null;
+    const ride = rideArg || (p.rideId ? this.getRides().find(r => r.id === p.rideId) : null);
     const statusView = document.getElementById('pass-ride-status');
     document.getElementById('pass-ride-form').classList.add('hidden');
     statusView.classList.remove('hidden');
     if (!ride) return;
 
     const fare = ride.fare;
+    let rejectNote = '';
+    if (ride.lastDecline && p._rejectShownAt !== ride.lastDecline.at) {
+      p._rejectShownAt = ride.lastDecline.at;
+      rejectNote = `
+        <div class="mt-3 text-left bg-[#fff4e5] border border-[#ffd8a8] text-[#9a4a00] text-[11px] rounded-lg px-3 py-2 animate-slide-up">
+          <span class="material-symbols-outlined text-[16px] align-middle mr-1">info</span>
+          El conductor rechazó tu solicitud de viaje.
+          <div class="mt-2 flex gap-2">
+            <button id="pass-rerequest-btn" class="h-8 px-3 bg-[#004ac6] text-white text-[11px] font-semibold rounded-lg hover:bg-[#2563eb] active:scale-95 transition-all cursor-pointer">Volver a solicitar</button>
+            <button id="pass-dismiss-reject" class="h-8 px-3 text-[#9a4a00] text-[11px] underline cursor-pointer">Entendido</button>
+          </div>
+        </div>`;
+    }
+
     statusView.innerHTML = `
       <div class="text-center py-4 animate-slide-up">
         <div class="inline-flex items-center justify-center w-14 h-14 bg-[#eeefff] rounded-full mb-3 animate-search-pulse">
@@ -600,6 +615,7 @@ Object.assign(APP, {
           <span class="text-[11px] text-[#434655] font-medium">Tarifa</span>
           <b class="text-sm text-[#004ac6]">${this._fmtFare(fare)}</b>
         </div>
+        ${rejectNote}
         <div class="mt-3">
           <button id="pass-cancel-ride-btn" class="h-9 px-5 bg-[#ffdad6] text-[#ba1a1a] text-xs font-semibold rounded-lg hover:bg-[#ffd1cc] active:scale-[0.98] transition-all cursor-pointer">Cancelar</button>
         </div>
@@ -607,6 +623,17 @@ Object.assign(APP, {
     `;
     document.getElementById('pass-status-text').textContent = this.UI.STATUS_SEARCHING;
     this._attachPassengerCancelBtn();
+
+    const rerequestBtn = document.getElementById('pass-rerequest-btn');
+    if (rerequestBtn) rerequestBtn.addEventListener('click', () => {
+      this.rerequestRide(ride.id);
+      this._passengerShowSearching(ride);
+    });
+    const dismissBtn = document.getElementById('pass-dismiss-reject');
+    if (dismissBtn) dismissBtn.addEventListener('click', () => {
+      const note = statusView.querySelector('.bg-\\[\\#fff4e5\\]');
+      if (note) note.remove();
+    });
   },
 
   _attachPassengerCancelBtn() {

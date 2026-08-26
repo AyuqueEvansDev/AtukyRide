@@ -82,59 +82,6 @@ Object.assign(APP, {
     this._attachPassengerCancelBtn();
   },
 
-  _passengerShowTripSummary(ride) {
-    const p = APP._pass;
-    const statusView = document.getElementById('pass-ride-status');
-    const endName = p.destName || (ride && ride.toName) || 'Destino';
-    statusView.classList.remove('hidden');
-    statusView.innerHTML = `
-      <div class="animate-slide-up">
-        <div class="text-center mb-3">
-          <div class="inline-flex items-center justify-center w-14 h-14 bg-[#e8f5e9] rounded-full mb-2">
-            <span class="material-symbols-outlined text-[#2e7d32] text-[32px]" style="font-variation-settings:'FILL' 1;">check_circle</span>
-          </div>
-          <p class="text-base font-bold text-[#191b23]">Viaje finalizado</p>
-          <p class="text-xs text-[#2e7d32] font-medium mt-0.5">Estado: Finalizado</p>
-        </div>
-        <div class="bg-[#f9f9ff] rounded-xl p-3 md:p-4 space-y-2.5">
-          <div class="flex items-start gap-2">
-            <span class="material-symbols-outlined text-[#004ac6] text-[18px] mt-0.5">trip_origin</span>
-            <div class="min-w-0">
-              <p class="text-[10px] font-semibold uppercase tracking-wide text-[#737686]">Inicio</p>
-              <p class="text-sm text-[#191b23] truncate">Tu ubicación de inicio</p>
-            </div>
-          </div>
-          <div class="flex items-start gap-2">
-            <span class="material-symbols-outlined text-[#bc4800] text-[18px] mt-0.5">location_on</span>
-            <div class="min-w-0">
-              <p class="text-[10px] font-semibold uppercase tracking-wide text-[#737686]">Destino</p>
-              <p class="text-sm text-[#191b23] truncate">${endName}</p>
-            </div>
-          </div>
-          <div class="flex items-start gap-2">
-            <span class="material-symbols-outlined text-[#2e7d32] text-[18px] mt-0.5">flag</span>
-            <div class="min-w-0">
-              <p class="text-[10px] font-semibold uppercase tracking-wide text-[#737686]">Estado final</p>
-              <p class="text-sm text-[#191b23]">Finalizado</p>
-            </div>
-          </div>
-          <div class="flex items-start gap-2">
-            <span class="material-symbols-outlined text-[#004ac6] text-[18px] mt-0.5">payments</span>
-            <div class="min-w-0">
-              <p class="text-[10px] font-semibold uppercase tracking-wide text-[#737686]">Tarifa</p>
-              <p class="text-sm text-[#191b23]">${this._fmtFare(p.trip.fare)}</p>
-            </div>
-          </div>
-        </div>
-        <button id="pass-new-ride-btn" class="mt-4 w-full h-12 bg-[#004ac6] text-white text-sm font-semibold rounded-xl hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer">
-          Nuevo Viaje
-        </button>
-      </div>
-    `;
-    document.getElementById('pass-status-bar').classList.add('hidden');
-    this._bindPassengerNewRide();
-  },
-
   _bindPassengerNewRide() {
     document.getElementById('pass-new-ride-btn').addEventListener('click', () => {
       this._passengerResetUI();
