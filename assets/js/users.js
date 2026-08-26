@@ -35,9 +35,11 @@ Object.assign(APP, {
   },
 
   _listenUsers() {
-    if (!this.fsReady() || this._usersListenerAttached) return;
+    if (!this.fsReady()) return;
+    if (this._usersListenerAttached) return;
     this._usersListenerAttached = true;
-    this._usersDb().onSnapshot(
+    if (this._usersUnsub) { try { this._usersUnsub(); } catch (e) {} this._usersUnsub = null; }
+    this._usersUnsub = this._usersDb().onSnapshot(
       snap => {
         const remote = [];
         snap.forEach(doc => {
@@ -68,9 +70,10 @@ Object.assign(APP, {
       err => {
         if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated' || err.code === 'unknown')) {
           this._usersListenerAttached = false;
+          if (this._usersUnsub) { try { this._usersUnsub(); } catch (e) {} this._usersUnsub = null; }
         }
         if (err && err.code === 'permission-denied') {
-          console.warn('Firestore: revisa las reglas de seguridad (se requiere auth).');
+          console.warn('Firestore usuarios: revisa las reglas de seguridad (se requiere auth).');
         }
       }
     );

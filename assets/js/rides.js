@@ -46,10 +46,18 @@ Object.assign(APP, {
   },
 
   _listenRides() {
-    if (!this.dbReady() || this._ridesListenerAttached) return;
+    if (!this.dbReady()) return;
+    if (this._ridesListenerAttached) return;
     this._ridesListenerAttached = true;
-    this._ridesDb().onSnapshot(
+    if (this._ridesUnsub) { try { this._ridesUnsub(); } catch (e) {} this._ridesUnsub = null; }
+    this._ridesUnsub = this._ridesDb().onSnapshot(
       snap => {
+        if (this._ridesRetryTimer) { clearTimeout(this._ridesRetryTimer); this._ridesRetryTimer = null; }
+        if (!this._ridesSnapOk) {
+          this._ridesSnapOk = true;
+          this._realtimeStatus(true);
+          console.log('[AtukyRide] Conexión en tiempo real (Firestore) establecida.');
+        }
         const remote = [];
         snap.forEach(d => { if (d.data()) remote.push(d.data()); });
         this._ridesCache = remote;
@@ -57,13 +65,25 @@ Object.assign(APP, {
         this._onRidesChanged();
       },
       err => {
-        /* Si la lectura es rechazada por falta de autenticación (las reglas
-           de Firestore exigen auth), liberamos el flag para poder re-conectar
-           la escucha en cuanto Firebase Auth esté listo (ver _setupRealtimeAuth). */
-        if (err && (err.code === 'permission-denied' || err.code === 'unauthenticated' || err.code === 'unknown')) {
+        const code = err && err.code;
+        if (code === 'permission-denied' || code === 'unauthenticated' || code === 'unknown') {
+          /* Reglas bloqueadas o auth no disponible: desconectamos y liberamos
+             el flag. Reintentamos periódicamente para reconectar automáticamente
+             en cuanto se corrijan las reglas, sin necesidad de recargar. */
           this._ridesListenerAttached = false;
+          if (this._ridesUnsub) { try { this._ridesUnsub(); } catch (e) {} this._ridesUnsub = null; }
+          this._realtimeStatus(false, (err && err.message) ? err.message : '');
+          console.error('[AtukyRide] Firestore rechazó la lectura de viajes (reglas de seguridad o BD no creada):', err && err.message ? err.message : err);
+          if (!this._ridesRetryTimer) {
+            this._ridesRetryTimer = setTimeout(() => {
+              this._ridesRetryTimer = null;
+              this._ridesListenerAttached = false;
+              this._listenRides();
+            }, 5000);
+          }
+        } else {
+          console.error('[AtukyRide] Error al escuchar viajes en Firestore:', err && err.message ? err.message : err);
         }
-        console.error('[AtukyRide] Error al escuchar viajes en Firestore (revisa las reglas de seguridad):', err && err.message ? err.message : err);
       }
     );
   },
