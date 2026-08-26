@@ -282,8 +282,10 @@ Object.assign(APP, {
         btn.addEventListener('click', () => {
           box.classList.add('hidden');
           box.innerHTML = '';
-          input.value = items[i].display_name;
-          this._passengerSearchPlace(items[i].display_name);
+          const fullName = items[i].display_name;
+          input.value = fullName.split(',')[0].trim() || fullName;
+          input.focus();
+          this._passengerSearchPlace(fullName);
         });
       });
       box.classList.remove('hidden');
