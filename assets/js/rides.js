@@ -3,11 +3,24 @@ Object.assign(APP, {
   _ridesListenerAttached: false,
 
   dbReady() {
-    return this.fbReady() && typeof firebase.database === 'function';
+    return this.fbReady() && typeof firebase.firestore === 'function';
   },
 
   _ridesDb() {
-    return firebase.database().ref('rides');
+    return firebase.firestore().collection('rides');
+  },
+
+  _cleanFs(obj) {
+    if (Array.isArray(obj)) return obj.map(v => this._cleanFs(v));
+    if (obj && typeof obj === 'object') {
+      const out = {};
+      Object.keys(obj).forEach(k => {
+        if (obj[k] === undefined) return;
+        out[k] = this._cleanFs(obj[k]);
+      });
+      return out;
+    }
+    return obj;
   },
 
   getRides() {
@@ -22,25 +35,31 @@ Object.assign(APP, {
     if (this.dbReady()) {
       rides.forEach(r => {
         if (r && r.id) {
-          this._ridesDb().child(r.id).set(r).catch(() => {});
+          this._ridesDb().doc(r.id).set(this._cleanFs(r), { merge: true }).catch(e => {
+            console.warn('[AtukyRide] No se pudo guardar el viaje en Firestore:', e && e.message ? e.message : e);
+          });
         }
       });
+    } else {
+      console.warn('[AtukyRide] Firestore no está listo: la solicitud solo se guardó localmente y no llegará al conductor.');
     }
   },
 
   _listenRides() {
     if (!this.dbReady() || this._ridesListenerAttached) return;
     this._ridesListenerAttached = true;
-    this._ridesDb().on('value', snap => {
-      const data = snap.val();
-      const remote = [];
-      if (data) {
-        Object.keys(data).forEach(k => { if (data[k]) remote.push(data[k]); });
+    this._ridesDb().onSnapshot(
+      snap => {
+        const remote = [];
+        snap.forEach(d => { if (d.data()) remote.push(d.data()); });
+        this._ridesCache = remote;
+        this._set(this.RIDES_KEY, remote);
+        this._onRidesChanged();
+      },
+      err => {
+        console.error('[AtukyRide] Error al escuchar viajes en Firestore (revisa las reglas de seguridad):', err && err.message ? err.message : err);
       }
-      this._ridesCache = remote;
-      this._set(this.RIDES_KEY, remote);
-      this._onRidesChanged();
-    });
+    );
   },
 
   _onRidesChanged() {
@@ -225,18 +244,14 @@ Object.assign(APP, {
   _claimRide(rideId, email) {
     return new Promise((resolve) => {
       if (!this.dbReady()) { resolve(true); return; }
-      const ref = this._ridesDb().child(rideId).child('claim');
-      ref.transaction(
-        current => {
-          if (current && current.email) return current;
-          return { email, at: Date.now() };
-        },
-        (err, committed, snap) => {
-          if (err) { resolve(false); return; }
-          const val = snap && snap.val();
-          resolve(!!(committed && val && val.email === email));
-        }
-      );
+      const docRef = this._ridesDb().doc(rideId);
+      firebase.firestore().runTransaction(async tx => {
+        const snap = await tx.get(docRef);
+        const data = snap.data() || {};
+        if (data.claim && data.claim.email) return false;
+        tx.update(docRef, { claim: { email, at: Date.now() } });
+        return true;
+      }).then(ok => resolve(!!ok)).catch(() => resolve(false));
     });
   },
 

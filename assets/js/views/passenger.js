@@ -265,7 +265,7 @@ Object.assign(APP, {
     const base = `https://nominatim.openstreetmap.org/search?format=json` +
       `&countrycodes=${this.PLACES.COUNTRY}&limit=${limitN}`;
     const tryQuery = (qq, withBox) => {
-      const url = `${base}${withBox ? '&viewbox=' + this.PLACES.VIEWBOX : ''}&q=${encodeURIComponent(qq)}`;
+      const url = `${base}${withBox ? '&viewbox=' + this.PLACES.VIEWBOX + '&bounded=1' : ''}&q=${encodeURIComponent(qq)}`;
       return fetch(url).then(r => r.json()).then(d => d || []).catch(() => []);
     };
     return tryQuery(qNorm, true)
@@ -347,30 +347,30 @@ Object.assign(APP, {
     return score;
   },
 
-  _inCoreZone(r) {
+  _inPuquio(r) {
     const n = this._normalizeText((r && r.display_name) || '');
-    return n.includes('puquio') || n.includes('lucanas') || n.includes('ayacucho');
+    if (n.includes('puquio')) return true;
+    const c = this.PUQUIO;
+    if (c && r && r.lat && r.lon) {
+      return this._haversine(parseFloat(r.lat), parseFloat(r.lon), c.lat, c.lng) <= (c.radiusM || 8000);
+    }
+    return false;
   },
 
   _rankPlaces(results, qNorm, limitN) {
     if (!Array.isArray(results) || !results.length) return results;
+    results = results.filter(r => this._inPuquio(r));
+    if (!results.length) return results;
     const p = APP._pass;
     const userCoords = p && p.userCoords;
     const scored = results.map(r => {
       let s = this._scorePlace(r, qNorm, userCoords);
       const n = this._normalizeText(r.display_name || '');
       if (n.includes('puquio')) s += 0.5;
-      else if (n.includes('lucanas')) s += 0.25;
-      else if (n.includes('ayacucho')) s += 0.12;
-      if (n.includes('peru')) s += 0.05;
       r._score = s;
       return r;
     });
-    scored.sort((a, b) => {
-      const ca = this._inCoreZone(a), cb = this._inCoreZone(b);
-      if (ca !== cb) return cb ? 1 : -1;
-      return (b._score || 0) - (a._score || 0);
-    });
+    scored.sort((a, b) => (b._score || 0) - (a._score || 0));
     return typeof limitN === 'number' ? scored.slice(0, limitN) : scored;
   },
 
@@ -416,6 +416,10 @@ Object.assign(APP, {
   _passengerSelectDest(lat, lng) {
     const p = APP._pass;
     if (p.rideId) return;
+    if (!this._inPuquio({ lat: lat, lon: lng })) {
+      alert('Solo se permiten ubicaciones dentro de Puquio.');
+      return;
+    }
     this._passengerShowRoute(lat, lng, 'Destino seleccionado');
     fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`)
       .then(r => r.json())
@@ -438,12 +442,14 @@ Object.assign(APP, {
   _passengerRequestRide() {
     const p = APP._pass;
     if (!p.destCoords || !p.userCoords) return;
+    if (!this._inPuquio({ lat: p.userCoords[0], lon: p.userCoords[1] })) {
+      alert('Tu ubicación actual está fuera de Puquio. La aplicación solo funciona en Puquio.');
+      return;
+    }
     const user = this.getCurrentUser();
     if (!user) return;
 
-    const fare = (p.userCoords && p.destCoords)
-      ? this._tripFare(p.userCoords[0], p.userCoords[1], p.destCoords[0], p.destCoords[1], p.trip.dist || 0)
-      : this.PRICING.puquioFlat || 2.0;
+    const fare = this.PRICING.flat;
 
     const rides = this.getRides();
     const ride = this.createRide(user.email, 'Tu ubicación', p.destName, p.userCoords, p.destCoords, fare);

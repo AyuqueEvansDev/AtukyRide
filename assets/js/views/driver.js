@@ -286,7 +286,16 @@ Object.assign(APP, {
     const driver = this.getCurrentUser();
     const rides = this.getPendingRidesForDrivers(driver ? driver.email : null);
     const d = APP._drv;
-    if (d) d._pendingIds = new Set(rides.map(r => r.id));
+    if (d) {
+      d._pendingIds = new Set(rides.map(r => r.id));
+      d._seenReq = d._seenReq || new Set();
+      const fresh = rides.filter(r => !d._seenReq.has(r.id));
+      fresh.forEach(r => d._seenReq.add(r.id));
+      if (fresh.length) {
+        const f = fresh[fresh.length - 1];
+        this._toast('Nueva solicitud de viaje' + (f.userName ? ' de ' + f.userName : ''));
+      }
+    }
     const list = document.getElementById('drv-requests-list');
 
     if (rides.length === 0) {
