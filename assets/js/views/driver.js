@@ -311,18 +311,36 @@ Object.assign(APP, {
     list.innerHTML = rides.map(r => {
       const userName = r.userName || 'Usuario';
       const fare = r.fare;
+      const from = r.fromName || 'Por definir';
+      const to = r.toName || 'Por definir';
       return `
         <div class="request-card animate-slide-up">
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 mb-2.5">
             <div class="w-9 h-9 rounded-full bg-[#2563eb]/10 text-[#004ac6] flex items-center justify-center text-xs font-bold flex-shrink-0">${this._initials(userName)}</div>
             <div class="min-w-0 flex-1">
-              <p class="text-xs font-semibold text-[#191b23]">${userName}</p>
-              <p class="text-[10px] text-[#434655] truncate">${r.fromName || 'Recoger'} → ${(r.toName || 'Destino').slice(0, 36)}</p>
+              <p class="text-sm font-bold text-[#191b23] truncate">${userName}</p>
+              <p class="text-[11px] font-medium text-[#737686]">Solicita un viaje</p>
             </div>
-            <span class="text-sm font-semibold text-[#004ac6] whitespace-nowrap">${APP._fmtFare(fare)}</span>
+            <span class="text-base font-bold text-[#004ac6] whitespace-nowrap">${APP._fmtFare(fare)}</span>
           </div>
-          <button class="drv-accept-btn w-full mt-2 h-9 bg-[#004ac6] text-white text-xs font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
-          <button class="drv-reject-btn mt-1.5 w-full text-[10px] text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>
+          <div class="rounded-xl bg-[#f3f3fe] p-3 space-y-2.5 mb-2.5">
+            <div class="flex items-start gap-2.5">
+              <span class="material-symbols-outlined text-[#2e7d32]" style="font-variation-settings:'FILL' 1; font-size:22px;">place</span>
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wide text-[#2e7d32] mb-0.5">📍 Recogida</p>
+                <p class="text-[15px] font-semibold text-[#191b23] leading-snug break-words">${from}</p>
+              </div>
+            </div>
+            <div class="flex items-start gap-2.5">
+              <span class="material-symbols-outlined text-[#bc4800]" style="font-variation-settings:'FILL' 1; font-size:22px;">flag</span>
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wide text-[#bc4800] mb-0.5">🏁 Llegada</p>
+                <p class="text-[15px] font-semibold text-[#191b23] leading-snug break-words">${to}</p>
+              </div>
+            </div>
+          </div>
+          <button class="drv-accept-btn w-full h-10 bg-[#004ac6] text-white text-sm font-semibold rounded-lg hover:bg-[#2563eb] active:scale-[0.98] transition-all cursor-pointer" data-ride-id="${r.id}">Aceptar ${APP._fmtFare(fare)}</button>
+          <button class="drv-reject-btn mt-1.5 w-full text-[11px] text-[#737686] underline cursor-pointer" data-ride-id="${r.id}">Rechazar</button>
         </div>
       `;
     }).join('');
@@ -400,11 +418,27 @@ Object.assign(APP, {
           <div class="w-12 h-12 rounded-full bg-[#2563eb]/10 text-[#004ac6] flex items-center justify-center text-lg font-bold flex-shrink-0">${this._initials(userName)}</div>
           <div class="min-w-0 flex-1">
             <p class="text-sm font-bold text-[#191b23]">${userName}</p>
-            <p class="text-xs text-[#434655] truncate">${ride.toName ? ride.toName.slice(0, 50) : 'Destino'}</p>
+            <p class="text-[11px] font-medium text-[#737686]">Detalles del viaje</p>
           </div>
           <div class="flex flex-col items-end flex-shrink-0">
-            <span class="text-[10px] uppercase tracking-wide text-[#737686]">Tarifa acordada</span>
+            <span class="text-[10px] uppercase tracking-wide text-[#737686]">Tarifa</span>
             <span class="text-lg font-bold text-[#004ac6]">${this._fmtFare(ride.fare)}</span>
+          </div>
+        </div>
+        <div class="rounded-xl bg-[#f3f3fe] p-3 space-y-2.5 mb-4">
+          <div class="flex items-start gap-2.5">
+            <span class="material-symbols-outlined text-[#2e7d32]" style="font-variation-settings:'FILL' 1; font-size:22px;">place</span>
+            <div class="min-w-0">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-[#2e7d32] mb-0.5">📍 Recogida</p>
+              <p class="text-[15px] font-semibold text-[#191b23] leading-snug break-words">${ride.fromName || 'Por definir'}</p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="material-symbols-outlined text-[#bc4800]" style="font-variation-settings:'FILL' 1; font-size:22px;">flag</span>
+            <div class="min-w-0">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-[#bc4800] mb-0.5">🏁 Llegada</p>
+              <p class="text-[15px] font-semibold text-[#191b23] leading-snug break-words">${ride.toName || 'Por definir'}</p>
+            </div>
           </div>
         </div>
         <div class="flex items-center gap-3 p-3 bg-[#fef3c7] rounded-xl mb-4">
