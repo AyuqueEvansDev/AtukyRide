@@ -6,6 +6,17 @@ Object.assign(APP, {
       && firebaseConfig.apiKey !== 'TU_API_KEY';
   },
 
+  /* Firestore requiere un usuario autenticado (request.auth) para aplicar las
+     reglas de seguridad. Este helper garantiza que no se consulten ni escriban
+     datos en Firestore hasta que Firebase Auth haya restaurado la sesión,
+     evitando el error "Missing or insufficient permissions" que se producía al
+     disparar onSnapshot/sets antes de tener request.auth poblado. */
+  fsUserReady() {
+    return this.fbReady()
+      && typeof firebase.auth === 'function'
+      && !!firebase.auth().currentUser;
+  },
+
   _normalizePhone(phone) {
     let n = String(phone || '').trim().replace(/[\s\-().]/g, '');
     if (n.startsWith('+51')) n = n.slice(3);
@@ -92,7 +103,7 @@ Object.assign(APP, {
       const cred = await firebase.auth().signInWithEmailAndPassword(email, password);
       const uid = cred.user.uid;
       let user = this.getUsers().find(u => u.uid === uid);
-      if (!user && this.fsReady()) {
+      if (!user && this.fsUserReady()) {
         try {
           const snap = await this._usersDb().doc(uid).get();
           if (snap.exists) user = snap.data();

@@ -1,0 +1,12 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Solo usuarios autenticados pueden leer y escribir.
+    // Cubre las colecciones usadas por la app: "rides" y "users".
+    match /{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}

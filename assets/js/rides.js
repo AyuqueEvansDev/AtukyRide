@@ -32,7 +32,7 @@ Object.assign(APP, {
   saveRides(rides) {
     this._ridesCache = rides;
     this._set(this.RIDES_KEY, rides);
-    if (this.dbReady()) {
+    if (this.fsUserReady()) {
       rides.forEach(r => {
         if (r && r.id) {
           this._ridesDb().doc(r.id).set(this._cleanFs(r), { merge: true }).catch(e => {
@@ -47,6 +47,11 @@ Object.assign(APP, {
 
   _listenRides() {
     if (!this.dbReady()) return;
+    /* No intentamos leer de Firestore hasta tener un usuario autenticado:
+       con request.auth nulo las reglas deniegan y dispara la notificación de
+       "permisos insuficientes". onAuthStateChanged (app.js) vuelve a llamar
+       aquí en cuanto la sesión se restaura. */
+    if (!this.fsUserReady()) return;
     if (this._ridesListenerAttached) return;
     this._ridesListenerAttached = true;
     if (this._ridesUnsub) { try { this._ridesUnsub(); } catch (e) {} this._ridesUnsub = null; }
@@ -277,7 +282,7 @@ Object.assign(APP, {
 
   _claimRide(rideId, email) {
     return new Promise((resolve) => {
-      if (!this.dbReady()) { resolve(true); return; }
+      if (!this.fsUserReady()) { resolve(true); return; }
       const docRef = this._ridesDb().doc(rideId);
       firebase.firestore().runTransaction(async tx => {
         const snap = await tx.get(docRef);

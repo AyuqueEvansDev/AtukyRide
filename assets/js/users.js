@@ -19,7 +19,7 @@ Object.assign(APP, {
   saveUsers(users) {
     this._usersCache = users;
     this._set(this.STORAGE_KEY, users);
-    if (this.fsReady()) {
+    if (this.fsUserReady()) {
       const current = firebase.auth().currentUser;
       const me = current && users.find(u => u.uid === current.uid);
       if (me) this._usersDb().doc(me.uid).set(me).catch(() => {});
@@ -36,6 +36,10 @@ Object.assign(APP, {
 
   _listenUsers() {
     if (!this.fsReady()) return;
+    /* Igual que en viajes: sin sesión activa request.auth es null y las reglas
+       deniegan la lectura. Esperamos a onAuthStateChanged para adjuntar la
+       escucha solo cuando el usuario está autenticado. */
+    if (!this.fsUserReady()) return;
     if (this._usersListenerAttached) return;
     this._usersListenerAttached = true;
     if (this._usersUnsub) { try { this._usersUnsub(); } catch (e) {} this._usersUnsub = null; }
